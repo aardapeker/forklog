@@ -38,7 +38,7 @@ jobs:
 
       - name: Unit tests (protocol vectors)
         working-directory: android
-        run: gradle testReleaseUnitTest --no-daemon
+        run: gradle testDebugUnitTest --no-daemon
 
       - name: Build APK
         working-directory: android
