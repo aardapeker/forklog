@@ -2,24 +2,49 @@ package com.aardapeker.forklog
 
 /** Pure rules of what's exposed and how it's grouped (no Android imports, so it is unit-tested). */
 object Media {
-    data class Source(val key: String, val label: String)
+    /** Equal by key only, so "WhatsApp" and "whatsapp" folders are one source. */
+    class Source(val key: String, val label: String) {
+        override fun equals(other: Any?) = other is Source && other.key == key
+        override fun hashCode() = key.hashCode()
+        override fun toString() = label
+    }
 
     /** The only top folders the PC can ever see. */
     val ROOTS = listOf("DCIM/", "Pictures/", "Movies/", "Download/", "Documents/", "Android/media/")
 
     private val ROOT_LABELS = mapOf("Download" to "Downloads", "Pictures" to "Pictures", "Movies" to "Movies", "Documents" to "Documents")
+    private val MEDIA_ROOTS = setOf("DCIM", "Pictures", "Movies")
 
     private val SCREENSHOTS = Source("screenshots", "Screenshots")
     private val CAMERA = Source("camera", "Camera")
 
-    /**
-     * Groups a MediaStore RELATIVE_PATH by the app that saved it, with no fixed app list:
-     * Android/media/<pkg>/<AppFolder>/… → AppFolder; Pictures|Movies|Download|Documents|DCIM/<AppFolder>/… → AppFolder,
-     * so the same app's files in several folders share one filter. Null = not exposed.
-     */
-    fun sourceOf(relativePath: String?): Source? {
+    private fun parts(relativePath: String?): List<String>? {
         val parts = relativePath?.trim('/')?.split('/')?.filter { it.isNotEmpty() } ?: return null
         if (parts.isEmpty() || parts.any { it.startsWith(".") || it.equals("Private", ignoreCase = true) }) return null
+        return parts
+    }
+
+    /**
+     * Names (lowercase) of the folders apps really save media into: Android/media/<pkg>/<App>/ and
+     * DCIM|Pictures|Movies/<App>/. A Download or Documents subfolder counts as an app only if it's one of these,
+     * so "Download/Telegram" joins Telegram but a folder you unzipped stays under Downloads.
+     */
+    fun appFolders(relativePaths: Iterable<String?>): Set<String> = relativePaths.mapNotNullTo(HashSet()) { path ->
+        val p = parts(path) ?: return@mapNotNullTo null
+        when {
+            p[0] == "Android" && p.size >= 4 && p[1] == "media" -> p[3].lowercase()
+            p[0] in MEDIA_ROOTS && p.size >= 2 && p[1] != "Camera" && !p[1].equals("Screenshots", ignoreCase = true) -> p[1].lowercase()
+            else -> null
+        }
+    }
+
+    /**
+     * Groups a MediaStore RELATIVE_PATH by the app that saved it, with no fixed app list:
+     * Android/media/<pkg>/<AppFolder>/… and DCIM|Pictures|Movies/<AppFolder>/… → AppFolder;
+     * Download|Documents/<AppFolder>/… → AppFolder only when it's in [apps]. Null = not exposed.
+     */
+    fun sourceOf(relativePath: String?, apps: Set<String> = emptySet()): Source? {
+        val parts = parts(relativePath) ?: return null
         return when (val root = parts[0]) {
             "Android" -> {
                 if (parts.size < 3 || parts[1] != "media") return null
@@ -32,12 +57,16 @@ object Media {
                     root == "DCIM" && (sub == null || sub == "Camera") -> CAMERA
                     sub == null -> Source(root.lowercase(), ROOT_LABELS.getValue(root))
                     sub.equals("Screenshots", ignoreCase = true) -> SCREENSHOTS
-                    else -> app(sub)
+                    root in MEDIA_ROOTS || sub.lowercase() in apps -> app(sub)
+                    else -> Source(root.lowercase(), ROOT_LABELS.getValue(root))
                 }
             }
             else -> null
         }
     }
+
+    /** The nicer spelling of two labels for one source: one with capitals ("WhatsApp" over "whatsapp"). */
+    fun betterLabel(a: String, b: String) = if (a == a.lowercase() && b != b.lowercase()) b else a
 
     private fun app(label: String) = Source("app:" + label.lowercase(), label)
 

@@ -144,7 +144,8 @@ def main():
 
     if page["items"]:
         first = page["items"][0]
-        ch.send(t="thumb", id=3, file=first["id"], size=256)
+        pic = next((it for it in page["items"] if it["type"] in ("image", "video")), first)
+        ch.send(t="thumb", id=3, file=pic["id"], size=256)
         thumb = b""
         while True:
             f = ch.read()

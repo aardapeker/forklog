@@ -113,7 +113,7 @@ class ForklogService : Service() {
         private var channel: Channel? = null
         private var network: Network? = null
         private var localIp: String? = null
-        private val media = MediaIndex(contentResolver)
+        private val media = MediaIndex(this@ForklogService)
         private val uploads = Uploads(contentResolver)
         private val cancelled: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         private val work: ExecutorService = Executors.newFixedThreadPool(2)
