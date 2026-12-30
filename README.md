@@ -3,7 +3,10 @@
 Use your Android phone from your PC over your own Wi-Fi. No accounts, no cloud.
 
 - `android/`: the phone app (Kotlin, Android 11+). It never listens on the network: it scans the PC's QR code and connects out.
-- `desktop/`: the PC app (Tauri, Linux + Windows). Coming next; until then `tools/fake_pc.py` plays the PC.
+- `desktop/`: the PC app (Tauri 2: Rust + React/TypeScript, Linux and Windows). It shows the QR code and listens for the phone.
+  - `desktop/core/`: the PC side of the protocol, with no GUI, so `cargo test -p forklog-core` runs it against a fake phone anywhere.
+  - `desktop/src-tauri/`: the window and the commands the UI calls. `desktop/src/`: the UI.
+- `tools/fake_pc.py`: a terminal stand-in for the PC app, for testing the phone.
 - `PROTOCOL.md`: how the two talk, with test vectors both sides check.
 
 ## Phases
@@ -29,7 +32,17 @@ Apps' private storage (`Android/data/…`) is off-limits even with All files acc
 ## Xiaomi / HyperOS
 Turn on **Autostart** for Forklog and set **Battery saver → No restrictions** (both linked from the main screen), or HyperOS may kill it with the screen off.
 
-## Testing phase 1 without the desktop app
+## The PC app
+Download it from Releases: `Forklog-…-x86_64.AppImage` (any Linux: `chmod +x` it and run), `.rpm` (Fedora), `.deb` (Ubuntu/Mint) or `-setup.exe` (Windows). Open it, scan its code with the phone, and:
+- browse recent files newest first, filtered by app (left) and type (top), with thumbnails;
+- click a file to download it, or tick several and press **Download**; files land in `Downloads/Forklog` on the PC;
+- drop files anywhere on the window to send them to `Download/Forklog` on the phone.
+
+The PC listens on port 47100 (a fresh key and QR every time). Fedora's firewall may need `sudo firewall-cmd --permanent --add-port=47100/tcp && sudo firewall-cmd --reload`; Windows asks once.
+
+Develop: `cd desktop && npm ci && npx tauri dev` (Fedora needs `sudo dnf install webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel`).
+
+## Testing the phone without the PC app
 ```sh
 pip install --user cryptography qrcode
 sudo firewall-cmd --add-port=47100/tcp      # Fedora, until reboot
@@ -38,7 +51,7 @@ python3 tools/fake_pc.py --upload some.pdf
 Scan the code in the terminal with the phone app. It lists the sources and the 10 newest files, downloads the newest into `forklog-downloads/`, and uploads the file.
 
 ## Builds
-A commit whose message contains `Build: apk` builds a signed APK in GitHub Actions and publishes it under Releases (version `0.1.<run>`). The protocol unit tests run first.
+A commit whose message contains `Build: apk`, `Build: desktop` or `Build: both` builds that part in GitHub Actions and publishes it under Releases (version `0.1.<run>`, one release per run). The protocol tests run first on both sides.
 
 The release key lives only in GitHub secrets. To create it once on your PC:
 ```sh

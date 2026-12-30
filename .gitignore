@@ -7,3 +7,7 @@ local.properties
 *.iml
 forklog-downloads/
 __pycache__/
+desktop/node_modules/
+desktop/dist/
+desktop/target/
+desktop/src-tauri/gen/
