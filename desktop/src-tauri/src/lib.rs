@@ -15,14 +15,18 @@ impl Events for UiEvents {
 
 type CoreState = Arc<Core>;
 
+// Every command that starts or stops core tasks is async: Tauri runs sync commands on the
+// window's main thread, where there's no Tokio runtime, and tokio::spawn would panic there.
+
 #[tauri::command]
 async fn start(core: State<'_, CoreState>) -> Result<Pairing, String> {
     core.inner().start(None).await
 }
 
 #[tauri::command]
-fn disconnect(core: State<'_, CoreState>) {
-    core.disconnect()
+async fn disconnect(core: State<'_, CoreState>) -> Result<(), String> {
+    core.disconnect();
+    Ok(())
 }
 
 #[tauri::command]
@@ -51,13 +55,15 @@ async fn thumb(core: State<'_, CoreState>, file: String) -> Result<Option<String
 }
 
 #[tauri::command]
-fn download(core: State<'_, CoreState>, files: Vec<String>) {
-    core.inner().download(files)
+async fn download(core: State<'_, CoreState>, files: Vec<String>) -> Result<(), String> {
+    core.inner().download(files);
+    Ok(())
 }
 
 #[tauri::command]
-fn upload(core: State<'_, CoreState>, paths: Vec<String>) {
-    core.inner().upload(paths.into_iter().map(PathBuf::from).collect())
+async fn upload(core: State<'_, CoreState>, paths: Vec<String>) -> Result<(), String> {
+    core.inner().upload(paths.into_iter().map(PathBuf::from).collect());
+    Ok(())
 }
 
 #[tauri::command]

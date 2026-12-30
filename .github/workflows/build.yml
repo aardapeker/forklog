@@ -1,7 +1,9 @@
 name: Build
 
 # A commit message with "Build: apk", "Build: desktop" or "Build: both" builds that part (or run it by hand).
-# Everything from one run goes into one release, v0.1.<run number>.
+# Everything from one run goes into one release, v0.2.<run number>.
+# (0.2 and the +100 versionCode: this workflow's run counter restarted at 1 when it was renamed from
+# android.yml, whose APKs reached versionCode 6. Android won't install a lower versionCode over a higher one.)
 on:
   push:
     branches: [main]
@@ -11,7 +13,7 @@ permissions:
   contents: write # the release
 
 env:
-  VERSION: "0.1.${{ github.run_number }}"
+  VERSION: "0.2.${{ github.run_number }}"
 
 jobs:
   apk:
@@ -47,10 +49,9 @@ jobs:
       - name: Build APK
         working-directory: android
         env:
-          VERSION_CODE: ${{ github.run_number }}
           FORKLOG_KEYSTORE_PASSWORD: ${{ secrets.FORKLOG_KEYSTORE_PASSWORD }}
           FORKLOG_KEY_ALIAS: ${{ secrets.FORKLOG_KEY_ALIAS }}
-        run: gradle assembleRelease --no-daemon
+        run: VERSION_CODE=$((100 + GITHUB_RUN_NUMBER)) gradle assembleRelease --no-daemon
 
       - name: Release
         env:

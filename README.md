@@ -51,7 +51,7 @@ python3 tools/fake_pc.py --upload some.pdf
 Scan the code in the terminal with the phone app. It lists the sources and the 10 newest files, downloads the newest into `forklog-downloads/`, and uploads the file.
 
 ## Builds
-A commit whose message contains `Build: apk`, `Build: desktop` or `Build: both` builds that part in GitHub Actions and publishes it under Releases (version `0.1.<run>`, one release per run). The protocol tests run first on both sides.
+A commit whose message contains `Build: apk`, `Build: desktop` or `Build: both` builds that part in GitHub Actions and publishes it under Releases (version `0.2.<run>`, one release per run). The protocol tests run first on both sides.
 
 The release key lives only in GitHub secrets. To create it once on your PC:
 ```sh

@@ -15,7 +15,7 @@ android {
         minSdk = 30 // Android 11: All files access + MediaStore relative paths
         targetSdk = 36
         versionCode = runNumber
-        versionName = "0.1.$runNumber"
+        versionName = System.getenv("VERSION") ?: "0.2.dev"
     }
 
     signingConfigs {
