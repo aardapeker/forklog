@@ -11,9 +11,9 @@ const KINDS: { kind: Kind | null; label: string }[] = [
   { kind: 'doc', label: 'Documents' },
 ];
 
-type Props = { device: string; uploaded: number; onDisconnect: () => void };
+type Props = { device: string; app: string; uploaded: number; onDisconnect: () => void };
 
-export function Browser({ device, uploaded, onDisconnect }: Props) {
+export function Browser({ device, app, uploaded, onDisconnect }: Props) {
   const [sources, setSources] = useState<Source[]>([]);
   const [source, setSource] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind | null>(null);
@@ -105,6 +105,7 @@ export function Browser({ device, uploaded, onDisconnect }: Props) {
           <span className="wordmark small">Forklog</span>
           <span className="device">
             <i className="dot" /> {device}
+            {app !== '?' && ` · Forklog ${app}`}
           </span>
         </div>
         <nav className="sources">
@@ -120,6 +121,9 @@ export function Browser({ device, uploaded, onDisconnect }: Props) {
           ))}
         </nav>
         <div className="side-foot">
+          <button className="btn ghost" onClick={() => api.updatePhone().catch((e) => setError(String(e)))} title="Send a new Forklog APK to the phone">
+            Update phone app…
+          </button>
           <button className="btn ghost" onClick={() => api.openDownloads()}>
             Open downloads folder
           </button>

@@ -47,7 +47,7 @@ impl Phone {
         assert_eq!(&reply[..4], MAGIC);
         let (p2c, c2p) = derive(k, &salt, &reply[4..]);
         let mut p = Phone { sock, sealer: Sealer::new(&p2c), opener: Opener::new(&c2p) };
-        p.send_json(json!({"t": "hello", "v": 1, "device": "FakePhone"})).await;
+        p.send_json(json!({"t": "hello", "v": 1, "device": "FakePhone", "app": "0.2.9"})).await;
         assert_eq!(p.read().await.unwrap_json()["t"], "welcome");
         p
     }
@@ -95,6 +95,7 @@ async fn full_session() {
     let mut phone = Phone::connect(pairing.port, &k).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(core.device().as_deref(), Some("FakePhone"));
+    assert_eq!(core.phone_app().as_deref(), Some("0.2.9"));
     assert!(events.has("log", |p| p["msg"].as_str().unwrap().contains("not a Forklog phone")));
 
     // the phone side: answer whatever the PC asks
@@ -104,6 +105,7 @@ async fn full_session() {
     let phone_task = tokio::spawn(async move {
         let file = vec![5u8; 600_000];
         let mut received = Vec::new();
+        let mut installing: Option<u64> = None;
         phone.send_json(json!({"t": "ping"})).await;
         loop {
             match phone.read().await {
@@ -113,6 +115,10 @@ async fn full_session() {
                     match v["t"].as_str().unwrap() {
                         "pong" => {}
                         "sources" => phone.send_json(json!({"t": "sources", "id": id, "sources": [{"key": "camera", "label": "Camera", "count": 1}]})).await,
+                        "list" if v["after"] == "bye" => {
+                            phone.send_json(json!({"t": "bye", "reason": "You stopped Forklog"})).await;
+                            return;
+                        }
                         "list" => phone.send_json(json!({"t": "list", "id": id, "items": [{"id": "1", "name": "a.jpg", "size": 600000, "mime": "image/jpeg", "type": "image", "date": 1, "source": "camera"}], "next": "1:1"})).await,
                         "thumb" if v["file"] == "nothumb" => phone.send_json(json!({"t": "error", "id": id, "code": "none", "msg": "none"})).await,
                         "thumb" => {
@@ -128,11 +134,18 @@ async fn full_session() {
                             phone.send_json(json!({"t": "done", "id": id})).await;
                         }
                         "put" => assert_eq!(v["size"], 700_000),
+                        "install" => {
+                            assert_eq!(v["size"], 1234);
+                            installing = id.as_u64();
+                        }
+                        "end" if installing == id.as_u64() => {
+                            assert_eq!(received.len(), 700_000 + 1234);
+                            phone.send_json(json!({"t": "installing", "id": id})).await;
+                        }
                         "end" => {
                             assert_eq!(received.len(), 700_000);
+                            // keep going: the update test sends more
                             phone.send_json(json!({"t": "saved", "id": id, "name": "to-phone (1).bin"})).await;
-                            phone.send_json(json!({"t": "bye", "reason": "You stopped Forklog"})).await;
-                            return;
                         }
                         other => panic!("unexpected {other}"),
                     }
@@ -170,6 +183,20 @@ async fn full_session() {
     let ev = events.clone();
     assert!(wait(Box::new(move || ev.has("transfer", |p| p["dir"] == "up" && p["state"] == "done" && p["name"] == "to-phone (1).bin"))).await);
 
+    // an update: only .apk files, and the phone answers "installing"
+    let not_apk = dl.path().join("notes.txt");
+    std::fs::write(&not_apk, b"x").unwrap();
+    core.update_phone(not_apk);
+    let ev = events.clone();
+    assert!(wait(Box::new(move || ev.has("transfer", |p| p["dir"] == "update" && p["state"] == "failed"))).await);
+    let apk = dl.path().join("Forklog-0.2.9.apk");
+    std::fs::write(&apk, vec![1u8; 1234]).unwrap();
+    core.update_phone(apk);
+    let ev = events.clone();
+    assert!(wait(Box::new(move || ev.has("transfer", |p| p["dir"] == "update" && p["state"] == "done"))).await);
+
+    // the fake phone says bye when asked (a test-only message)
+    let _ = core.list(None, None, Some("bye".into())).await;
     phone_task.await.unwrap();
     let ev = events.clone();
     assert!(wait(Box::new(move || ev.has("status", |p| p["state"] == "disconnected" && p["reason"] == "You stopped Forklog"))).await);

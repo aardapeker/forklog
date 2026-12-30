@@ -62,6 +62,7 @@ struct State {
     listener: Option<JoinHandle<()>>,
     conn: Option<Arc<Conn>>,
     device: Option<String>,
+    app: Option<String>,
 }
 
 pub struct Core {
@@ -142,6 +143,7 @@ impl Core {
             c.pending.lock().unwrap().clear();
         }
         s.device = None;
+        s.app = None;
     }
 
     pub fn disconnect(&self) {
@@ -159,9 +161,9 @@ impl Core {
                 }
             };
             match timeout(Duration::from_secs(10), handshake(sock, &k)).await {
-                Ok(Ok((sock, sealer, opener, device))) => {
+                Ok(Ok((sock, sealer, opener, hello))) => {
                     if self.generation.load(SeqCst) == gen {
-                        self.connected(sock, sealer, opener, device, gen);
+                        self.connected(sock, sealer, opener, hello, gen);
                     }
                     return; // one phone per code: the listener closes here
                 }
@@ -171,7 +173,7 @@ impl Core {
         }
     }
 
-    fn connected(self: &Arc<Self>, sock: TcpStream, sealer: Sealer, mut opener: Opener, device: String, gen: u32) {
+    fn connected(self: &Arc<Self>, sock: TcpStream, sealer: Sealer, mut opener: Opener, hello: Hello, gen: u32) {
         let (r, w) = sock.into_split();
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(32);
         let pending: Arc<Mutex<HashMap<u32, Pending>>> = Arc::default();
@@ -230,10 +232,11 @@ impl Core {
         let mut s = self.state.lock().unwrap();
         s.listener = None;
         s.conn = Some(Arc::new(Conn { tx, pending, tasks: vec![writer, reader] }));
-        s.device = Some(device.clone());
+        s.device = Some(hello.device.clone());
+        s.app = Some(hello.app.clone());
         drop(s);
         self.thumbs.lock().unwrap().clear();
-        self.status("connected", json!({ "device": device }));
+        self.status("connected", json!({ "device": hello.device, "app": hello.app }));
     }
 
     fn lost(&self, gen: u32, reason: &str) {
@@ -243,6 +246,7 @@ impl Core {
         let conn = {
             let mut s = self.state.lock().unwrap();
             s.device = None;
+            s.app = None;
             s.conn.take()
         };
         if let Some(c) = conn {
@@ -254,6 +258,11 @@ impl Core {
 
     pub fn device(&self) -> Option<String> {
         self.state.lock().unwrap().device.clone()
+    }
+
+    /** The phone's Forklog version. */
+    pub fn phone_app(&self) -> Option<String> {
+        self.state.lock().unwrap().app.clone()
     }
 
     fn conn(&self) -> Result<Arc<Conn>> {
@@ -427,13 +436,23 @@ impl Core {
         let me = self.clone();
         tokio::spawn(async move {
             for p in paths {
-                me.upload_one(&p).await;
+                me.send_one(&p, Outgoing::File).await;
             }
         });
     }
 
-    async fn upload_one(&self, path: &Path) {
-        let key = format!("up-{}", self.id());
+    /// Sends a new Forklog APK; the phone installs it after asking the user.
+    pub fn update_phone(self: &Arc<Self>, apk: PathBuf) {
+        let me = self.clone();
+        tokio::spawn(async move { me.send_one(&apk, Outgoing::Update).await });
+    }
+
+    async fn send_one(&self, path: &Path, what: Outgoing) {
+        let (dir, start, done_msg) = match what {
+            Outgoing::File => ("up", "put", "saved"),
+            Outgoing::Update => ("update", "install", "installing"),
+        };
+        let key = format!("{dir}-{}", self.id());
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
         let mut total = 0u64;
         let res: Result<String> = async {
@@ -441,14 +460,17 @@ impl Core {
             if !meta.is_file() {
                 return Err("Folders can't be sent yet; zip it first".into());
             }
+            if what == Outgoing::Update && !name.to_lowercase().ends_with(".apk") {
+                return Err("Pick a Forklog .apk file".into());
+            }
             total = meta.len();
             let c = self.conn()?;
             let id = self.id();
             let (tx, mut rx) = oneshot::channel();
             c.pending.lock().unwrap().insert(id, Pending::Reply(tx));
             let gone = |_| "Disconnected".to_string();
-            c.tx.send(json_plain(&json!({ "t": "put", "id": id, "name": name, "size": total }))).await.map_err(gone)?;
-            self.transfer(&key, "up", &name, 0, total, "running", None);
+            c.tx.send(json_plain(&json!({ "t": start, "id": id, "name": name, "size": total }))).await.map_err(gone)?;
+            self.transfer(&key, dir, &name, 0, total, "running", None);
             let mut f = tokio::fs::File::open(path).await.map_err(es)?;
             let mut buf = vec![0u8; MAX_CHUNK];
             let mut done = 0u64;
@@ -468,22 +490,34 @@ impl Core {
                 done += n as u64;
                 if last.elapsed() > Duration::from_millis(200) {
                     last = Instant::now();
-                    self.transfer(&key, "up", &name, done, total, "running", None);
+                    self.transfer(&key, dir, &name, done, total, "running", None);
                 }
             }
             c.tx.send(json_plain(&json!({ "t": "end", "id": id }))).await.map_err(gone)?;
             match timeout(Duration::from_secs(120), rx).await {
                 Err(_) => Err("The phone didn't confirm".into()),
                 Ok(Err(_)) => Err("Disconnected".into()),
-                Ok(Ok(r)) => Ok(r?["name"].as_str().unwrap_or(&name).to_string()),
+                Ok(Ok(r)) => {
+                    let r = r?;
+                    if r["t"] != done_msg {
+                        return Err("Unexpected answer from the phone".into());
+                    }
+                    Ok(r["name"].as_str().unwrap_or(&name).to_string())
+                }
             }
         }
         .await;
         match res {
-            Ok(saved) => self.transfer(&key, "up", &saved, total, total, "done", None),
-            Err(e) => self.transfer(&key, "up", &name, 0, total, "failed", Some(&e)),
+            Ok(saved) => self.transfer(&key, dir, &saved, total, total, "done", None),
+            Err(e) => self.transfer(&key, dir, &name, 0, total, "failed", Some(&e)),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Outgoing {
+    File,
+    Update,
 }
 
 fn dispatch(pending: &Mutex<HashMap<u32, Pending>>, id: u32, t: &str, v: Value) {
@@ -518,7 +552,13 @@ fn dispatch(pending: &Mutex<HashMap<u32, Pending>>, id: u32, t: &str, v: Value) 
     }
 }
 
-type Handshake = (TcpStream, Sealer, Opener, String);
+/// The phone's model and Forklog version.
+pub struct Hello {
+    pub device: String,
+    pub app: String,
+}
+
+type Handshake = (TcpStream, Sealer, Opener, Hello);
 
 async fn handshake(mut sock: TcpStream, k: &[u8; 32]) -> Result<Handshake> {
     sock.set_nodelay(true).ok();
@@ -539,8 +579,10 @@ async fn handshake(mut sock: TcpStream, k: &[u8; 32]) -> Result<Handshake> {
         return Err("bad hello".into());
     }
     write_frame(&mut sock, &sealer.seal(&json_plain(&json!({ "t": "welcome", "v": 1 })))).await.map_err(es)?;
-    let device = v["device"].as_str().unwrap_or("Phone").chars().filter(|c| !c.is_control()).take(40).collect();
-    Ok((sock, sealer, opener, device))
+    let clean = |key: &str, fallback: &str| -> String {
+        v[key].as_str().unwrap_or(fallback).chars().filter(|c| !c.is_control()).take(40).collect()
+    };
+    Ok((sock, sealer, opener, Hello { device: clean("device", "Phone"), app: clean("app", "?") }))
 }
 
 /// The address other devices on the Wi-Fi reach this PC at (the interface of the default route).

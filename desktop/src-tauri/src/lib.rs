@@ -67,6 +67,17 @@ async fn upload(core: State<'_, CoreState>, paths: Vec<String>) -> Result<(), St
 }
 
 #[tauri::command]
+async fn update_phone(core: State<'_, CoreState>, path: String) -> Result<(), String> {
+    core.inner().update_phone(PathBuf::from(path));
+    Ok(())
+}
+
+#[tauri::command]
+fn phone_app(core: State<'_, CoreState>) -> Option<String> {
+    core.phone_app()
+}
+
+#[tauri::command]
 fn downloads_dir(core: State<'_, CoreState>) -> String {
     core.downloads_dir().display().to_string()
 }
@@ -81,6 +92,7 @@ fn open_downloads(core: State<'_, CoreState>) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let base = app.path().download_dir().or_else(|_| app.path().home_dir()).unwrap_or_else(|_| PathBuf::from("."));
             let core = Core::new(Arc::new(UiEvents(app.handle().clone())), base.join("Forklog"));
@@ -96,6 +108,8 @@ pub fn run() {
             thumb,
             download,
             upload,
+            update_phone,
+            phone_app,
             downloads_dir,
             open_downloads
         ])

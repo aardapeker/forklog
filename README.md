@@ -38,6 +38,8 @@ Download it from Releases: `Forklog-…-x86_64.AppImage` (any Linux: `chmod +x` 
 - click a file to download it, or tick several and press **Download**; files land in `Downloads/Forklog` on the PC;
 - drop files anywhere on the window to send them to `Download/Forklog` on the phone.
 
+**Updating the phone app from the PC:** on the phone, tap **Allow updates from the PC** once. Then in the PC app, **Update phone app…** → pick the new `Forklog-….apk`; the phone asks *Install?* and replaces itself (the connection drops, scan again). It only accepts Forklog signed with the same key, so the PC can't install anything else.
+
 The PC listens on port 47100 (a fresh key and QR every time). Fedora's firewall may need `sudo firewall-cmd --permanent --add-port=47100/tcp && sudo firewall-cmd --reload`; Windows asks once.
 
 Develop: `cd desktop && npm ci && npx tauri dev` (Fedora needs `sudo dnf install webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel`).

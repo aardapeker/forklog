@@ -31,7 +31,7 @@ Plaintext: first byte is the kind.
 - `0x00` JSON message (UTF-8), always has `"t"`.
 - `0x01` binary chunk: `u32 big-endian request id` + bytes (max 256 KiB).
 
-The first frame from the phone must be `{"t":"hello","v":1,"device":"…"}`; the PC answers `{"t":"welcome","v":1}` within 10 s. Either side closes on anything else. That exchange proves both sides know `k`.
+The first frame from the phone must be `{"t":"hello","v":1,"device":"…","app":"<Forklog version>"}`; the PC answers `{"t":"welcome","v":1}` within 10 s. Either side closes on anything else. That exchange proves both sides know `k`.
 
 ## Messages (the PC asks, the phone answers; `id` is chosen by the PC)
 | PC → phone | Phone → PC |
@@ -41,6 +41,7 @@ The first frame from the phone must be `{"t":"hello","v":1,"device":"…"}`; the
 | `{"t":"thumb","id","file","size"?}` | binary chunks, then `{"t":"done","id","mime":"image/jpeg"}` |
 | `{"t":"get","id","file"}` | `{"t":"meta","id","name","size","mime"}`, chunks, `{"t":"done","id"}` |
 | `{"t":"put","id","name","size"}`, then chunks with that id, then `{"t":"end","id"}` | `{"t":"saved","id","name"}` |
+| `{"t":"install","id","size"}`, then chunks with that id, then `{"t":"end","id"}` | `{"t":"installing","id"}` (Android then asks the user) |
 | `{"t":"cancel","id"}` | (nothing; the request stops) |
 | `{"t":"pong"}` | `{"t":"ping"}` every 30 s |
 | | `{"t":"error","id","code","msg"}` for any failed request |
@@ -51,8 +52,9 @@ The first frame from the phone must be `{"t":"hello","v":1,"device":"…"}`; the
 - `limit`: 1–200, default 100. `next` is an opaque string; pass it back as `after` for the next page.
 - `Item`: `{"id","name","size","mime","type","date" (ms),"source","w"?,"h"?}`. `id` is an opaque string: the phone never takes a path.
 - `thumb` `size`: 64–512, default 256. `code` `none` = no thumbnail for this file (show an icon).
+- `install` updates Forklog itself: the phone streams it into an Android PackageInstaller session locked to its own package name (Android also checks the signing key), and fails with `needs_permission` until the user allows updates from the PC.
 - Uploads land in `Download/Forklog/`. The phone may rename to avoid clashes; `saved.name` is the final name.
-- Error codes: `bad_request`, `not_found`, `none`, `too_big`, `no_space`, `io`.
+- Error codes: `bad_request`, `not_found`, `none`, `too_big`, `no_space`, `io`, `needs_permission`.
 
 ## Phone-side rules
 - Only folders under `DCIM/`, `Pictures/`, `Movies/`, `Download/`, `Documents/`, `Android/media/` are exposed; folders whose name starts with `.` or is `Private` are skipped.

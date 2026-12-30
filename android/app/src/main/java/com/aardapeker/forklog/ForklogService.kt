@@ -115,7 +115,9 @@ class ForklogService : Service() {
         private var localIp: String? = null
         private val media = MediaIndex(this@ForklogService)
         private val uploads = Uploads(contentResolver)
+        private val installer = Installer(this@ForklogService)
         private val cancelled: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+        private val installing: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         private val work: ExecutorService = Executors.newFixedThreadPool(2)
         private val transfers: ExecutorService = Executors.newFixedThreadPool(2)
         private val timers: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -154,7 +156,7 @@ class ForklogService : Service() {
                 s.soTimeout = 10_000
                 val ch = Channel.phone(BufferedInputStream(s.getInputStream(), 64 * 1024), BufferedOutputStream(s.getOutputStream(), 64 * 1024), pairing.key)
                 channel = ch
-                ch.sendJson(JSONObject().put("t", "hello").put("v", 1).put("device", Build.MODEL).toString())
+                ch.sendJson(JSONObject().put("t", "hello").put("v", 1).put("device", Build.MODEL).put("app", appVersion()).toString())
                 val welcome = ch.read() as? Channel.Json
                 if (welcome == null || JSONObject(welcome.text).optString("t") != "welcome") throw ForklogError("bad_request", "PC didn't answer")
                 s.soTimeout = 90_000 // the PC answers our pings, so 90 s of silence means it's gone
@@ -182,7 +184,7 @@ class ForklogService : Service() {
         private fun handle(ch: Channel, frame: Channel.Frame) {
             if (frame is Channel.Chunk) {
                 lastRequest = System.currentTimeMillis()
-                try { uploads.write(frame.id, frame.data) } catch (e: ForklogError) { error(ch, frame.id, e) }
+                try { uploads.write(frame.id, frame.data) || installer.write(frame.id, frame.data) } catch (e: ForklogError) { error(ch, frame.id, e) }
                 return
             }
             val msg = JSONObject((frame as Channel.Json).text)
@@ -196,8 +198,17 @@ class ForklogService : Service() {
                 "thumb" -> work.execute { guarded(ch, id) { thumb(ch, id, msg) } }
                 "get" -> transfers.execute { guarded(ch, id) { get(ch, id, msg.optString("file")) } }
                 "put" -> guarded(ch, id) { uploads.begin(id, msg.optString("name", "file"), msg.optLong("size", -1)) }
-                "end" -> guarded(ch, id) { ch.sendJson(JSONObject().put("t", "saved").put("id", id).put("name", uploads.finish(id)).toString()) }
-                "cancel" -> { cancelled += id; uploads.abort(id) }
+                "end" -> guarded(ch, id) {
+                    if (installing.remove(id)) {
+                        installer.finish(id)
+                        ch.sendJson(JSONObject().put("t", "installing").put("id", id).toString())
+                    } else {
+                        ch.sendJson(JSONObject().put("t", "saved").put("id", id).put("name", uploads.finish(id)).toString())
+                    }
+                }
+                // an update of Forklog itself; Android asks before installing and checks the signing key
+                "install" -> guarded(ch, id) { installer.begin(id, msg.optLong("size", -1)); installing += id }
+                "cancel" -> { cancelled += id; uploads.abort(id); installer.abort(id); installing -= id }
                 else -> error(ch, id, ForklogError("bad_request", "Unknown request"))
             }
         }
@@ -285,6 +296,7 @@ class ForklogService : Service() {
                 try { channel?.sendJson(JSONObject().put("t", "bye").put("reason", reason).toString()) } catch (_: Exception) {}
                 try { socket?.close() } catch (_: Exception) {}
                 uploads.abortAll()
+                installer.abortAll()
             }, "forklog-stop").start()
             if (session !== this) return
             if (notify) finish(reason) else {
@@ -306,6 +318,10 @@ class ForklogService : Service() {
 
         fun start(ctx: Context, qr: String) =
             ctx.startForegroundService(Intent(ctx, ForklogService::class.java).setAction(ACTION_START).putExtra(EXTRA_QR, qr))
+
+        private fun Context.appVersion(): String = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        } catch (_: Exception) { "?" }
 
         fun stop(ctx: Context) = ctx.startService(Intent(ctx, ForklogService::class.java).setAction(ACTION_STOP))
 

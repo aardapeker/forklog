@@ -46,7 +46,7 @@ export function App() {
   return (
     <>
       {status.state === 'connected' ? (
-        <Browser device={status.device} uploaded={uploaded} onDisconnect={() => api.disconnect()} />
+        <Browser device={status.device} app={status.app} uploaded={uploaded} onDisconnect={() => api.disconnect()} />
       ) : (
         <PairingScreen
           pairing={pairing}

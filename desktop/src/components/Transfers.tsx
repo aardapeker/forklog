@@ -1,6 +1,12 @@
 import type { Transfer } from '../api';
 import { size } from '../format';
 
+const DONE: Record<Transfer['dir'], string> = {
+  down: 'Saved to Downloads/Forklog',
+  up: 'On the phone in Download/Forklog',
+  update: 'Sent. Tap Install on the phone',
+};
+
 type Props = { items: Transfer[]; onClear: () => void };
 
 export function Transfers({ items, onClear }: Props) {
@@ -27,7 +33,7 @@ export function Transfers({ items, onClear }: Props) {
                 {t.state === 'failed' ? (
                   <span className="sub err">{t.error}</span>
                 ) : t.state === 'done' ? (
-                  <span className="sub">{t.dir === 'down' ? 'Saved to Downloads/Forklog' : 'On the phone in Download/Forklog'}</span>
+                  <span className="sub">{DONE[t.dir]}</span>
                 ) : (
                   <span className="sub">
                     {size(t.done)} of {size(t.total)}

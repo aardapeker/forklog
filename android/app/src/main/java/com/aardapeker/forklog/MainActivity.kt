@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var mainButton: TextView
     private lateinit var filesCard: View
     private lateinit var notifyCard: View
+    private lateinit var updatesCard: View
     private var unobserve: (() -> Unit)? = null
 
     private val scanner = registerForActivityResult(ScanContract()) { result ->
@@ -130,6 +131,7 @@ class MainActivity : ComponentActivity() {
         if (!::filesCard.isInitialized) return
         filesCard.visibility = if (Environment.isExternalStorageManager()) View.GONE else View.VISIBLE
         notifyCard.visibility = if (needsNotifyPermission()) View.VISIBLE else View.GONE
+        updatesCard.visibility = if (packageManager.canRequestPackageInstalls()) View.GONE else View.VISIBLE
     }
 
     // ---- views
@@ -178,6 +180,19 @@ class MainActivity : ComponentActivity() {
             it += pill("Allow") { notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
         column += notifyCard
+
+        updatesCard = card {
+            it += text("Allow updates from the PC", 16f, Color.WHITE, bold = true)
+            it += text(
+                "Then the PC app can send a new version of Forklog, and Android asks you before installing it. " +
+                    "It only works for Forklog itself, signed with the same key.",
+                14f, MUTED,
+            ).spaced(top = 6, bottom = 12)
+            it += pill("Allow") {
+                tryStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }
+        }
+        column += updatesCard
 
         if (Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")) {
             column += card {

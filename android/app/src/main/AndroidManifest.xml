@@ -18,6 +18,8 @@
         tools:ignore="ScopedStorage" />
     <!-- scanning the PC's QR code -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- updates of Forklog itself sent from the PC app (asked on the main screen, off until allowed) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
@@ -42,6 +44,10 @@
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="fullSensor"
             tools:replace="screenOrientation" />
+
+        <receiver
+            android:name=".InstallReceiver"
+            android:exported="false" />
 
         <service
             android:name=".ForklogService"

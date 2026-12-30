@@ -1,6 +1,7 @@
 // The UI's only way to the Rust core: typed commands and events.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 
 export type Kind = 'image' | 'video' | 'audio' | 'doc';
 
@@ -20,11 +21,11 @@ export type Item = {
 export type Page = { items: Item[]; next: string | null };
 export type Status =
   | { state: 'waiting' }
-  | { state: 'connected'; device: string }
+  | { state: 'connected'; device: string; app: string }
   | { state: 'disconnected'; reason: string };
 export type Transfer = {
   key: string;
-  dir: 'down' | 'up';
+  dir: 'down' | 'up' | 'update';
   name: string;
   done: number;
   total: number;
@@ -43,6 +44,13 @@ export const api = {
   upload: (paths: string[]) => invoke<void>('upload', { paths }),
   downloadsDir: () => invoke<string>('downloads_dir'),
   openDownloads: () => invoke<void>('open_downloads'),
+  /** Asks for a Forklog APK and sends it; the phone installs it after asking. False if nothing was picked. */
+  updatePhone: async () => {
+    const path = await open({ title: 'Pick the new Forklog APK', filters: [{ name: 'Forklog for Android', extensions: ['apk'] }] });
+    if (typeof path !== 'string') return false;
+    await invoke<void>('update_phone', { path });
+    return true;
+  },
 };
 
 export const on = {
