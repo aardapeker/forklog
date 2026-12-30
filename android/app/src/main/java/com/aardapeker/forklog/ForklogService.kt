@@ -168,7 +168,8 @@ class ForklogService : Service() {
             } catch (e: Exception) {
                 if (!stopped.get()) {
                     Log.i(TAG, "session ended: ${e.javaClass.simpleName}")
-                    stop(if (connected) "Connection to ${pairing.pcName} lost" else "Couldn't reach ${pairing.pcName}. Is Forklog open on the PC?")
+                    val why = reason(e)
+                    stop(if (connected) "Connection to ${pairing.pcName} lost ($why)" else "Couldn't connect to ${pairing.pcName} ($why). Scan a fresh code from the PC.")
                 }
             }
         }
@@ -204,7 +205,8 @@ class ForklogService : Service() {
         private inline fun guarded(ch: Channel, id: Int, block: () -> Unit) {
             try { block() } catch (e: ForklogError) { error(ch, id, e) } catch (e: Exception) {
                 Log.w(TAG, "request failed: ${e.javaClass.simpleName}")
-                error(ch, id, ForklogError("io", "Something went wrong on the phone"))
+                // the exception's own text goes only to the paired PC (never to the log): Android's messages name the failing call, not file names
+                error(ch, id, ForklogError("io", reason(e)))
             } finally { cancelled -= id }
         }
 
@@ -306,6 +308,16 @@ class ForklogService : Service() {
             ctx.startForegroundService(Intent(ctx, ForklogService::class.java).setAction(ACTION_START).putExtra(EXTRA_QR, qr))
 
         fun stop(ctx: Context) = ctx.startService(Intent(ctx, ForklogService::class.java).setAction(ACTION_STOP))
+
+        /** Short, human cause of a failure, e.g. "connection refused" or "IllegalArgumentException: …". */
+        fun reason(e: Throwable): String = when (e) {
+            is java.net.ConnectException -> "connection refused"
+            is java.net.SocketTimeoutException -> "timed out"
+            is java.net.NoRouteToHostException -> "no route to the PC"
+            is javax.crypto.AEADBadTagException -> "wrong or old code"
+            is java.io.EOFException -> "the PC closed the connection"
+            else -> "${e.javaClass.simpleName}: ${e.message ?: "no details"}".take(300)
+        }
 
         /** (address, prefix length) of the Wi-Fi's IPv4 address. */
         fun ipv4(lp: LinkProperties): Pair<String, Int>? =

@@ -113,19 +113,31 @@ def main():
     print(f"Waiting on {host}:{a.port} … scan the code with Forklog on the phone.")
 
     srv = socket.create_server((host, a.port))
-    sock, addr = srv.accept()
+    while True:  # a visitor that isn't a Forklog phone with this code is dropped; keep waiting
+        sock, addr = srv.accept()
+        sock.settimeout(120)
+        try:
+            ch = Channel(sock, k)
+            kind, hello = ch.read()
+            if hello.get("t") == "hello":
+                break
+        except Exception as e:
+            print(f"Dropped {addr[0]}: {type(e).__name__} {e} (old code, or not a Forklog phone)")
+        sock.close()
     srv.close()  # one phone per code
-    sock.settimeout(120)
-    ch = Channel(sock, k)
-    kind, hello = ch.read()
-    if hello.get("t") != "hello":
-        sys.exit("bad hello")
     ch.send(t="welcome", v=1)
     print(f"Connected: {hello.get('device')} ({addr[0]})")
 
-    for s in ch.ask(t="sources", id=1)["sources"]:
-        print(f"  {s['label']:<22} {s['count']:>6}  [{s['key']}]")
-    page = ch.ask(t="list", id=2, limit=10)
+    try:
+        for s in ch.ask(t="sources", id=1)["sources"]:
+            print(f"  {s['label']:<22} {s['count']:>6}  [{s['key']}]")
+    except IOError as e:
+        print("Sources failed:", e)
+    try:
+        page = ch.ask(t="list", id=2, limit=10)
+    except IOError as e:
+        print("List failed:", e)
+        page = {"items": []}
     print("Newest files:")
     for it in page["items"]:
         print(f"  {it['type']:<6} {it['size'] / 1e6:8.2f} MB  {it['source']:<18} {it['name']}")

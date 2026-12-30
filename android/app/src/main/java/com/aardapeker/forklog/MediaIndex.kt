@@ -35,7 +35,7 @@ class MediaIndex(private val resolver: ContentResolver) {
 
     private fun query(type: String?, extra: String? = null, extraArgs: List<String> = emptyList(), cols: Array<String> = projection): Cursor? {
         val (typeClause, typeArgs) = Media.typeSql(type)
-        val where = listOfNotNull("size > 0", Media.rootSql, typeClause, extra).joinToString(" AND ")
+        val where = listOfNotNull("_size > 0", Media.rootSql, typeClause, extra).joinToString(" AND ")
         return resolver.query(FILES, cols, where, (typeArgs + extraArgs).toTypedArray(), "date_modified DESC, _id DESC")
     }
 
