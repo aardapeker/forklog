@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { api, clearThumbQueue, type Item, type Kind, type Source } from '../api';
 import { Tile } from './Tile';
+import { ScreenView } from './ScreenView';
 
 const KINDS: { kind: Kind | null; label: string }[] = [
   { kind: null, label: 'All' },
@@ -24,6 +25,7 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dropping, setDropping] = useState(false);
   const [reload, setReload] = useState(0);
+  const [view, setView] = useState<'files' | 'screen'>('files');
   const generation = useRef(0); // ignores pages that arrive after the filter changed
   const sentinel = useRef<HTMLDivElement>(null);
 
@@ -108,7 +110,15 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
             {app !== '?' && ` · Forklog ${app}`}
           </span>
         </div>
-        <nav className="sources">
+        <div className="views" role="tablist">
+          <button role="tab" aria-selected={view === 'files'} className={view === 'files' ? 'kind on' : 'kind'} onClick={() => setView('files')}>
+            Files
+          </button>
+          <button role="tab" aria-selected={view === 'screen'} className={view === 'screen' ? 'kind on' : 'kind'} onClick={() => setView('screen')}>
+            Screen
+          </button>
+        </div>
+        <nav className="sources" hidden={view !== 'files'}>
           <button className={source === null ? 'src on' : 'src'} onClick={() => setSource(null)}>
             <span>All files</span>
             <span className="count">{total || ''}</span>
@@ -133,7 +143,13 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
         </div>
       </aside>
 
-      <section className="main">
+      {view === 'screen' && (
+        <section className="main">
+          <ScreenView device={device} />
+        </section>
+      )}
+
+      <section className="main" hidden={view !== 'files'}>
         <header className="bar">
           <div className="kinds" role="tablist">
             {KINDS.map((k) => (
@@ -166,7 +182,7 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
         <p className="hint">Click a file to download it. Drop files anywhere to send them to the phone's Download/Forklog.</p>
       </section>
 
-      {selecting && (
+      {selecting && view === 'files' && (
         <div className="selection">
           <span>{selected.size} selected</span>
           <button

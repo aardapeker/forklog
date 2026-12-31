@@ -1,9 +1,12 @@
 //! Tauri shell: exposes the core to the UI and forwards its events.
 
-use forklog_core::{Core, Events, Pairing};
+use forklog_core::{session::ScreenEvent, Core, Events, Pairing};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, Emitter, Manager, State,
+};
 
 struct UiEvents(AppHandle);
 
@@ -72,6 +75,32 @@ async fn update_phone(core: State<'_, CoreState>, path: String) -> Result<(), St
     Ok(())
 }
 
+/// The phone screen as binary messages: [kind][body]. 1 = init (codec, width, height as JSON line + MP4 bytes),
+/// 2 = MP4 segment, 3 = ended (UTF-8 reason), 4 = waiting for the OK on the phone.
+#[tauri::command]
+async fn screen_start(core: State<'_, CoreState>, on_data: Channel<InvokeResponseBody>) -> Result<(), String> {
+    core.inner()
+        .screen_start(Arc::new(move |e| {
+            let msg = match e {
+                ScreenEvent::Asking => vec![4],
+                ScreenEvent::Init { codec, width, height, data } => {
+                    let head = serde_json::json!({ "codec": codec, "width": width, "height": height }).to_string();
+                    [&[1u8][..], head.as_bytes(), &b"\n"[..], &data[..]].concat()
+                }
+                ScreenEvent::Segment(s) => [&[2u8][..], &s[..]].concat(),
+                ScreenEvent::Ended(reason) => [&[3u8][..], reason.as_bytes()].concat(),
+            };
+            let _ = on_data.send(InvokeResponseBody::Raw(msg));
+        }))
+        .await
+}
+
+#[tauri::command]
+async fn screen_stop(core: State<'_, CoreState>) -> Result<(), String> {
+    core.screen_stop().await;
+    Ok(())
+}
+
 #[tauri::command]
 fn phone_app(core: State<'_, CoreState>) -> Option<String> {
     core.phone_app()
@@ -110,6 +139,8 @@ pub fn run() {
             upload,
             update_phone,
             phone_app,
+            screen_start,
+            screen_stop,
             downloads_dir,
             open_downloads
         ])

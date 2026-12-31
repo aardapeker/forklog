@@ -10,8 +10,8 @@ Use your Android phone from your PC over your own Wi-Fi. No accounts, no cloud.
 - `PROTOCOL.md`: how the two talk, with test vectors both sides check.
 
 ## Phases
-1. **Files** (now): recent photos, videos, audio and documents from every app's shared folders, with thumbnails, filters by app and type, downloads, and uploads into `Download/Forklog/`.
-2. **Screen**: the live phone screen on the PC (MediaProjection + hardware H.264). Apps that block capture stay black.
+1. **Files**: recent photos, videos, audio and documents from every app's shared folders, with thumbnails, filters by app and type, downloads, and uploads into `Download/Forklog/`.
+2. **Screen** (now): the live phone screen on the PC (MediaProjection + hardware H.264, played with MSE). Apps that block capture stay black.
 3. **Control**: tap, scroll, Back, Home and typing (Turkish letters too) through an Accessibility Service you turn on yourself.
 
 ## Security
@@ -37,6 +37,8 @@ Download it from Releases: `Forklog-…-x86_64.AppImage` (any Linux: `chmod +x` 
 - browse recent files newest first, filtered by app (left) and type (top), with thumbnails;
 - click a file to download it, or tick several and press **Download**; files land in `Downloads/Forklog` on the PC;
 - drop files anywhere on the window to send them to `Download/Forklog` on the phone.
+
+**Seeing the phone screen:** in the PC app, open **Screen**. The phone shows a notification: tap it, then **Start** in Android's dialog (Android asks every time). The screen streams live at up to 1280 px, 30 fps, from the phone's hardware H.264 encoder through the same encrypted channel; the PC plays it with Media Source Extensions about 0.2–0.5 s behind. Apps that block capture (banking, passwords, paid video) are black, and Forklog doesn't try to get around that. Fedora needs an H.264 decoder for WebKitGTK: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free` (the app says so if it's missing).
 
 **Updating the phone app from the PC:** on the phone, tap **Allow updates from the PC** once. Then in the PC app, **Update phone app…** → pick the new `Forklog-….apk`; the phone asks *Install?* and replaces itself (the connection drops, scan again). It only accepts Forklog signed with the same key, so the PC can't install anything else.
 

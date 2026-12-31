@@ -1,6 +1,7 @@
 //! The PC side: shows a fresh code, accepts one phone, routes requests and streams files.
 //! Nothing here logs file names or contents.
 
+use crate::mp4::{Muxer, Out};
 use crate::protocol::*;
 use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use serde::Serialize;
@@ -63,6 +64,17 @@ struct State {
     conn: Option<Arc<Conn>>,
     device: Option<String>,
     app: Option<String>,
+    /// The id of the running screen request.
+    screen: Option<u32>,
+}
+
+/// What the screen view gets, in order: Asking (the phone shows its consent dialog), Init once,
+/// then Segments, and Ended last.
+pub enum ScreenEvent {
+    Asking,
+    Init { codec: String, width: u16, height: u16, data: Vec<u8> },
+    Segment(Vec<u8>),
+    Ended(String),
 }
 
 pub struct Core {
@@ -361,6 +373,60 @@ impl Core {
         );
     }
 
+    /// Asks the phone to share its screen. `sink` gets the video as fragmented MP4 for MSE.
+    pub async fn screen_start(self: &Arc<Self>, sink: Arc<dyn Fn(ScreenEvent) + Send + Sync>) -> Result<()> {
+        self.screen_stop().await;
+        let (id, mut rx) = self.stream(json!({ "t": "screen", "on": true })).await?;
+        self.state.lock().unwrap().screen = Some(id);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut mux: Option<(Muxer, u16, u16)> = None;
+            let reason = loop {
+                match rx.recv().await {
+                    None => break "Stopped".to_string(),
+                    Some(StreamEv::Meta(v)) => match v["state"].as_str() {
+                        Some("asking") => sink(ScreenEvent::Asking),
+                        Some("on") => {
+                            let (w, h) = (v["w"].as_u64().unwrap_or(0) as u16, v["h"].as_u64().unwrap_or(0) as u16);
+                            mux = Some((Muxer::new(w, h), w, h));
+                        }
+                        _ => {}
+                    },
+                    // [flags: 1 config, 2 key][pts µs, u64][H.264 Annex-B]
+                    Some(StreamEv::Chunk(d)) if d.len() > 9 => {
+                        if let Some((m, w, h)) = mux.as_mut() {
+                            let pts = u64::from_be_bytes(d[1..9].try_into().unwrap());
+                            for o in m.push(&d[9..], d[0] & 2 != 0, pts) {
+                                sink(match o {
+                                    Out::Init { codec, data } => ScreenEvent::Init { codec, width: *w, height: *h, data },
+                                    Out::Segment(s) => ScreenEvent::Segment(s),
+                                });
+                            }
+                        }
+                    }
+                    Some(StreamEv::Chunk(_)) => {}
+                    Some(StreamEv::Done) => break "The phone stopped sharing its screen".to_string(),
+                    Some(StreamEv::Error(_, msg)) => break msg,
+                }
+            };
+            {
+                let mut s = me.state.lock().unwrap();
+                if s.screen == Some(id) {
+                    s.screen = None;
+                }
+            }
+            sink(ScreenEvent::Ended(reason));
+        });
+        Ok(())
+    }
+
+    pub async fn screen_stop(&self) {
+        let id = self.state.lock().unwrap().screen.take();
+        if let Some(id) = id {
+            self.cancel(id).await;
+        }
+    }
+
     /// Downloads files one after another into the downloads folder, reporting "transfer" events.
     pub fn download(self: &Arc<Self>, files: Vec<String>) {
         let me = self.clone();
@@ -525,7 +591,7 @@ fn dispatch(pending: &Mutex<HashMap<u32, Pending>>, id: u32, t: &str, v: Value) 
     match map.get(&id) {
         Some(Pending::Stream(s)) => {
             let ev = match t {
-                "meta" => StreamEv::Meta(v),
+                "meta" | "screen" => StreamEv::Meta(v),
                 "done" => StreamEv::Done,
                 "error" => StreamEv::Error(
                     v["code"].as_str().unwrap_or("io").to_string(),

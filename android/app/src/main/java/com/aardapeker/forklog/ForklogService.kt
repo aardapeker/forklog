@@ -64,6 +64,11 @@ class ForklogService : Service() {
             }
             ACTION_STOP -> session?.stop("You stopped Forklog") ?: finish(null)
             ACTION_RENOTIFY -> session?.let { refreshNotification(it) }
+            ACTION_SCREEN -> session?.screenAnswer(
+                intent.getIntExtra(EXTRA_CODE, 0),
+                if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(EXTRA_DATA),
+            )
             else -> finish(null) // restarted by the system without a pairing: stay off
         }
         return START_NOT_STICKY
@@ -82,7 +87,11 @@ class ForklogService : Service() {
     }
 
     private fun refreshNotification(s: Session) {
-        val text = if (s.connected) "Connected to ${s.pairing.pcName}" else "Connecting to ${s.pairing.pcName}…"
+        val text = when {
+            s.sharing -> "Showing your screen on ${s.pairing.pcName}"
+            s.connected -> "Connected to ${s.pairing.pcName}"
+            else -> "Connecting to ${s.pairing.pcName}…"
+        }
         getSystemService(NotificationManager::class.java)!!.notify(NOTIFICATION_ID, notification(text))
     }
 
@@ -117,6 +126,9 @@ class ForklogService : Service() {
         private val uploads = Uploads(contentResolver)
         private val installer = Installer(this@ForklogService)
         private val cancelled: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+        @Volatile private var screenRequest: Int? = null
+        @Volatile private var screen: ScreenStream? = null
+        val sharing get() = screen != null
         private val installing: MutableSet<Int> = ConcurrentHashMap.newKeySet()
         private val work: ExecutorService = Executors.newFixedThreadPool(2)
         private val transfers: ExecutorService = Executors.newFixedThreadPool(2)
@@ -177,6 +189,7 @@ class ForklogService : Service() {
         }
 
         private fun tick() {
+            if (sharing) lastRequest = System.currentTimeMillis() // watching the screen isn't idle
             if (System.currentTimeMillis() - lastRequest > IDLE_MS) return stop("Stopped after 15 idle minutes")
             try { channel?.sendJson("""{"t":"ping"}""") } catch (_: Exception) { stop("Connection to ${pairing.pcName} lost") }
         }
@@ -208,7 +221,14 @@ class ForklogService : Service() {
                 }
                 // an update of Forklog itself; Android asks before installing and checks the signing key
                 "install" -> guarded(ch, id) { installer.begin(id, msg.optLong("size", -1)); installing += id }
-                "cancel" -> { cancelled += id; uploads.abort(id); installer.abort(id); installing -= id }
+                "screen" -> if (msg.optBoolean("on")) askScreen(ch, id) else if (id == screenRequest) stopScreen("Stopped from the PC")
+                "cancel" -> {
+                    cancelled += id
+                    uploads.abort(id)
+                    installer.abort(id)
+                    installing -= id
+                    if (id == screenRequest) stopScreen("Stopped from the PC")
+                }
                 else -> error(ch, id, ForklogError("bad_request", "Unknown request"))
             }
         }
@@ -277,6 +297,87 @@ class ForklogService : Service() {
             ch.sendJson(JSONObject().put("t", "done").put("id", id).toString())
         }
 
+        // ---- screen (phase 2)
+
+        /** Android needs the user's OK for every capture: a notification (and the app, if it's in front) asks for it. */
+        private fun askScreen(ch: Channel, id: Int) {
+            stopScreen(null)
+            screenRequest = id
+            ch.sendJson(JSONObject().put("t", "screen").put("id", id).put("state", "asking").toString())
+            val consent = Intent(this@ForklogService, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try { startActivity(consent) } catch (_: Exception) {} // works when Forklog is on screen
+            val nm = getSystemService(NotificationManager::class.java)!!
+            nm.createNotificationChannel(NotificationChannel(SCREEN_CHANNEL, "Screen requests from the PC", NotificationManager.IMPORTANCE_HIGH))
+            nm.notify(
+                SCREEN_NOTIFICATION,
+                Notification.Builder(this@ForklogService, SCREEN_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_forklog)
+                    .setContentTitle("${pairing.pcName} wants to see your screen")
+                    .setContentText("Tap to allow it")
+                    .setContentIntent(PendingIntent.getActivity(this@ForklogService, 3, consent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+
+        fun screenAnswer(code: Int, data: Intent?) {
+            getSystemService(NotificationManager::class.java)!!.cancel(SCREEN_NOTIFICATION)
+            val id = screenRequest ?: return
+            val ch = channel ?: return
+            // this runs on the main thread, where Android forbids network writes: replies go through [work]
+            if (code != android.app.Activity.RESULT_OK || data == null) {
+                screenRequest = null
+                later { error(ch, id, ForklogError("denied", "Not allowed on the phone")) }
+                return
+            }
+            try {
+                // Android 14+: the mediaProjection type is added after the user's OK, before the projection is made
+                startForeground(
+                    NOTIFICATION_ID, notification("Showing your screen on ${pairing.pcName}"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+                val projection = getSystemService(android.media.projection.MediaProjectionManager::class.java)!!.getMediaProjection(code, data)
+                    ?: throw ForklogError("denied", "Android didn't allow the capture")
+                val s = ScreenStream(
+                    this@ForklogService, projection,
+                    // the size must reach the PC before the first frame, so the encoder thread sends it
+                    onReady = { w, h -> ch.sendJson(JSONObject().put("t", "screen").put("id", id).put("state", "on").put("w", w).put("h", h).toString()) },
+                    send = { ch.sendChunk(id, it) },
+                    onEnd = { reason -> stopScreen(reason) },
+                )
+                screen = s
+                s.start()
+                refreshNotification(this)
+            } catch (e: Exception) {
+                Log.w(TAG, "screen failed: ${e.javaClass.simpleName}")
+                stopScreen(null)
+                later { error(ch, id, e as? ForklogError ?: ForklogError("io", "Couldn't start the screen: ${reason(e)}")) }
+            }
+        }
+
+        /** Ends sharing; tells the PC why unless [reason] is null. */
+        private fun stopScreen(reason: String?) {
+            val s = screen
+            screen = null
+            s?.stop()
+            val id = screenRequest
+            screenRequest = null
+            if (id != null && reason != null) {
+                later { channel?.sendJson(JSONObject().put("t", "done").put("id", id).put("reason", reason).toString()) }
+            }
+            if (s != null && !stopped.get()) {
+                // drop the mediaProjection type again
+                try {
+                    startForeground(NOTIFICATION_ID, notification("Connected to ${pairing.pcName}"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                } catch (_: Exception) {}
+            }
+        }
+
+        /** Off the calling thread (which may be the main thread), ignoring a session that's already closing. */
+        private fun later(block: () -> Unit) {
+            try { work.execute { try { block() } catch (_: Exception) {} } } catch (_: Exception) {}
+        }
+
         private fun holdLocks() {
             wakeLock = getSystemService(PowerManager::class.java)!!.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "forklog:session").apply { acquire(4 * 60 * 60 * 1000L) }
             @Suppress("DEPRECATION")
@@ -286,6 +387,8 @@ class ForklogService : Service() {
         /** Safe from any thread, and only the first call counts. */
         fun stop(reason: String, notify: Boolean = true) {
             if (!stopped.compareAndSet(false, true)) return
+            screen?.stop()
+            screen = null
             try { cm.unregisterNetworkCallback(watcher) } catch (_: Exception) {}
             timers.shutdownNow()
             work.shutdownNow()
@@ -314,6 +417,11 @@ class ForklogService : Service() {
         const val ACTION_START = "com.aardapeker.forklog.START"
         const val ACTION_STOP = "com.aardapeker.forklog.STOP"
         private const val ACTION_RENOTIFY = "com.aardapeker.forklog.RENOTIFY"
+        const val ACTION_SCREEN = "com.aardapeker.forklog.SCREEN"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+        private const val SCREEN_CHANNEL = "screen"
+        private const val SCREEN_NOTIFICATION = 3
         private const val EXTRA_QR = "qr"
 
         fun start(ctx: Context, qr: String) =

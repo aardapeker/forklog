@@ -115,6 +115,16 @@ async fn full_session() {
                     match v["t"].as_str().unwrap() {
                         "pong" => {}
                         "sources" => phone.send_json(json!({"t": "sources", "id": id, "sources": [{"key": "camera", "label": "Camera", "count": 1}]})).await,
+                        "screen" => {
+                            let rid = id.as_u64().unwrap() as u32;
+                            phone.send_json(json!({"t": "screen", "id": id, "state": "asking"})).await;
+                            phone.send_json(json!({"t": "screen", "id": id, "state": "on", "w": 576, "h": 1280})).await;
+                            let frame = |flags: u8, pts: u64, nals: &[u8]| [&[flags][..], &pts.to_be_bytes(), nals].concat();
+                            phone.send(chunk_plain(rid, &frame(1, 0, &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 0xce]))).await;
+                            phone.send(chunk_plain(rid, &frame(2, 0, &[0, 0, 0, 1, 0x65, 1, 2, 3]))).await;
+                            phone.send(chunk_plain(rid, &frame(0, 33_333, &[0, 0, 0, 1, 0x41, 4]))).await;
+                            phone.send_json(json!({"t": "done", "id": id, "reason": "stopped on the phone"})).await;
+                        }
                         "list" if v["after"] == "bye" => {
                             phone.send_json(json!({"t": "bye", "reason": "You stopped Forklog"})).await;
                             return;
@@ -194,6 +204,26 @@ async fn full_session() {
     core.update_phone(apk);
     let ev = events.clone();
     assert!(wait(Box::new(move || ev.has("transfer", |p| p["dir"] == "update" && p["state"] == "done"))).await);
+
+    // screen: asking → init (with the codec) → 2 segments → ended
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    core.screen_start(Arc::new(move |e| {
+        log.lock().unwrap().push(match e {
+            forklog_core::session::ScreenEvent::Asking => "asking".into(),
+            forklog_core::session::ScreenEvent::Init { codec, width, height, .. } => format!("init {codec} {width}x{height}"),
+            forklog_core::session::ScreenEvent::Segment(_) => "segment".into(),
+            forklog_core::session::ScreenEvent::Ended(r) => format!("ended: {r}"),
+        })
+    }))
+    .await
+    .unwrap();
+    let s2 = seen.clone();
+    assert!(wait(Box::new(move || s2.lock().unwrap().iter().any(|x| x.starts_with("ended")))).await);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["asking", "init avc1.42C01E 576x1280", "segment", "segment", "ended: The phone stopped sharing its screen"]
+    );
 
     // the fake phone says bye when asked (a test-only message)
     let _ = core.list(None, None, Some("bye".into())).await;
