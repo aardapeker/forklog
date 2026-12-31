@@ -1,7 +1,7 @@
 //! The PC side: shows a fresh code, accepts one phone, routes requests and streams files.
 //! Nothing here logs file names or contents.
 
-use crate::mp4::{Muxer, Out};
+use crate::mp4::{Annexb, Muxer, Out, RawOut};
 use crate::protocol::*;
 use aes_gcm::aead::{rand_core::RngCore, OsRng};
 use serde::Serialize;
@@ -74,6 +74,9 @@ pub enum ScreenEvent {
     Asking,
     Init { codec: String, width: u16, height: u16, data: Vec<u8> },
     Segment(Vec<u8>),
+    /// WebCodecs mode instead of Init/Segment: a Config, then Annex-B frames.
+    Config { codec: String, width: u16, height: u16 },
+    Frame { key: bool, pts: u64, data: Vec<u8> },
     Ended(String),
 }
 
@@ -373,14 +376,16 @@ impl Core {
         );
     }
 
-    /// Asks the phone to share its screen. `sink` gets the video as fragmented MP4 for MSE.
-    pub async fn screen_start(self: &Arc<Self>, sink: Arc<dyn Fn(ScreenEvent) + Send + Sync>) -> Result<()> {
+    /// Asks the phone to share its screen. `sink` gets the video as raw H.264 frames for WebCodecs (`raw`),
+    /// or as fragmented MP4 for MSE.
+    pub async fn screen_start(self: &Arc<Self>, raw: bool, sink: Arc<dyn Fn(ScreenEvent) + Send + Sync>) -> Result<()> {
         self.screen_stop().await;
         let (id, mut rx) = self.stream(json!({ "t": "screen", "on": true })).await?;
         self.state.lock().unwrap().screen = Some(id);
         let me = self.clone();
         tokio::spawn(async move {
             let mut mux: Option<(Muxer, u16, u16)> = None;
+            let mut frames: Option<(Annexb, u16, u16)> = None;
             let reason = loop {
                 match rx.recv().await {
                     None => break "Stopped".to_string(),
@@ -388,14 +393,26 @@ impl Core {
                         Some("asking") => sink(ScreenEvent::Asking),
                         Some("on") => {
                             let (w, h) = (v["w"].as_u64().unwrap_or(0) as u16, v["h"].as_u64().unwrap_or(0) as u16);
-                            mux = Some((Muxer::new(w, h), w, h));
+                            if raw {
+                                frames = Some((Annexb::default(), w, h));
+                            } else {
+                                mux = Some((Muxer::new(w, h), w, h));
+                            }
                         }
                         _ => {}
                     },
                     // [flags: 1 config, 2 key][pts µs, u64][H.264 Annex-B]
                     Some(StreamEv::Chunk(d)) if d.len() > 9 => {
+                        let pts = u64::from_be_bytes(d[1..9].try_into().unwrap());
+                        if let Some((a, w, h)) = frames.as_mut() {
+                            for o in a.push(&d[9..], d[0] & 2 != 0) {
+                                sink(match o {
+                                    RawOut::Config { codec } => ScreenEvent::Config { codec, width: *w, height: *h },
+                                    RawOut::Frame { key, data } => ScreenEvent::Frame { key, pts, data },
+                                });
+                            }
+                        }
                         if let Some((m, w, h)) = mux.as_mut() {
-                            let pts = u64::from_be_bytes(d[1..9].try_into().unwrap());
                             for o in m.push(&d[9..], d[0] & 2 != 0, pts) {
                                 sink(match o {
                                     Out::Init { codec, data } => ScreenEvent::Init { codec, width: *w, height: *h, data },

@@ -164,6 +164,8 @@ class ForklogService : Service() {
                 val s = network!!.socketFactory.createSocket() // over Wi-Fi only, even if mobile data is on
                 socket = s
                 s.tcpNoDelay = true
+                // small, so slow Wi-Fi makes the screen encoder drop frames instead of queueing seconds of video
+                s.sendBufferSize = 256 * 1024
                 s.connect(InetSocketAddress(pairing.host, pairing.port), 5_000)
                 s.soTimeout = 10_000
                 val ch = Channel.phone(BufferedInputStream(s.getInputStream(), 64 * 1024), BufferedOutputStream(s.getOutputStream(), 64 * 1024), pairing.key)

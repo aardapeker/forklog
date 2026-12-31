@@ -559,13 +559,17 @@ code {
   background: #000;
   box-shadow: 0 0 0 1px var(--panel-edge), 0 30px 80px rgba(0, 0, 0, 0.45);
 }
-.screen-stage video {
+.screen-stage video,
+.screen-stage canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   opacity: 0;
 }
-.screen-stage video.on {
+.screen-stage video.on,
+.screen-stage canvas.on {
   opacity: 1;
 }
 .screen-note {

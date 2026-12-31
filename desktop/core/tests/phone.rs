@@ -208,12 +208,13 @@ async fn full_session() {
     // screen: asking → init (with the codec) → 2 segments → ended
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = seen.clone();
-    core.screen_start(Arc::new(move |e| {
+    core.screen_start(false, Arc::new(move |e| {
         log.lock().unwrap().push(match e {
             forklog_core::session::ScreenEvent::Asking => "asking".into(),
             forklog_core::session::ScreenEvent::Init { codec, width, height, .. } => format!("init {codec} {width}x{height}"),
             forklog_core::session::ScreenEvent::Segment(_) => "segment".into(),
             forklog_core::session::ScreenEvent::Ended(r) => format!("ended: {r}"),
+            forklog_core::session::ScreenEvent::Config { .. } | forklog_core::session::ScreenEvent::Frame { .. } => "raw".into(),
         })
     }))
     .await

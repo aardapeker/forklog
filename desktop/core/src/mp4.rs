@@ -62,7 +62,7 @@ impl Muxer {
                 return out; // wait for a keyframe after the parameters
             }
             out.push(Out::Init {
-                codec: format!("avc1.{:02X}{:02X}{:02X}", sps[1], sps[2], sps[3]),
+                codec: codec_of(sps),
                 data: init_segment(self.width, self.height, sps, pps),
             });
             self.started = true;
@@ -76,6 +76,66 @@ impl Muxer {
         self.last_dts = Some(dts);
         self.seq += 1;
         out.push(Out::Segment(media_segment(self.seq, dts, duration, key, &frame)));
+        out
+    }
+}
+
+/// "avc1.PPCCLL" from an SPS (profile, constraints, level).
+fn codec_of(sps: &[u8]) -> String {
+    format!("avc1.{:02X}{:02X}{:02X}", sps[1], sps[2], sps[3])
+}
+
+/// Frames for WebCodecs, which decodes Annex-B as it arrives (no MP4, no buffering):
+/// a Config before the first keyframe, and every keyframe carries the SPS and PPS.
+pub enum RawOut {
+    Config { codec: String },
+    Frame { key: bool, data: Vec<u8> },
+}
+
+#[derive(Default)]
+pub struct Annexb {
+    sps: Option<Vec<u8>>,
+    pps: Option<Vec<u8>>,
+    configured: bool,
+}
+
+impl Annexb {
+    pub fn push(&mut self, annexb: &[u8], key: bool) -> Vec<RawOut> {
+        let mut out = Vec::new();
+        let mut frame = Vec::new();
+        let mut idr = false;
+        for nal in split_nals(annexb) {
+            match nal[0] & 0x1f {
+                7 if self.sps.as_deref() != Some(nal) => {
+                    self.sps = Some(nal.to_vec());
+                    self.configured = false;
+                }
+                8 if self.pps.as_deref() != Some(nal) => {
+                    self.pps = Some(nal.to_vec());
+                    self.configured = false;
+                }
+                7 | 8 | 9 | 6 => {}
+                t => {
+                    idr |= t == 5;
+                    frame.extend([0, 0, 0, 1]);
+                    frame.extend_from_slice(nal);
+                }
+            }
+        }
+        if frame.is_empty() {
+            return out;
+        }
+        let key = key || idr;
+        let (Some(sps), Some(pps)) = (&self.sps, &self.pps) else { return out };
+        if !self.configured {
+            if !key || sps.len() < 4 {
+                return out;
+            }
+            out.push(RawOut::Config { codec: codec_of(sps) });
+            self.configured = true;
+        }
+        let data = if key { [&[0, 0, 0, 1][..], sps, &[0, 0, 0, 1], pps, &frame].concat() } else { frame };
+        out.push(RawOut::Frame { key, data });
         out
     }
 }
@@ -235,6 +295,18 @@ mod tests {
         let b = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9];
         let n = split_nals(&b);
         assert_eq!(n, vec![&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 9][..]]);
+    }
+
+    #[test]
+    fn raw_frames_carry_parameters_on_keyframes() {
+        let mut a = Annexb::default();
+        assert!(a.push(&[0, 0, 1, 0x41, 1], false).is_empty());
+        assert!(a.push(&[0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 1, 0x68, 1], false).is_empty());
+        let out = a.push(&[0, 0, 1, 0x65, 7], true);
+        assert!(matches!(&out[0], RawOut::Config { codec } if codec == "avc1.42C01E"));
+        assert!(matches!(&out[1], RawOut::Frame { key: true, data } if data == &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 7]));
+        let out = a.push(&[0, 0, 1, 0x41, 2], false);
+        assert!(matches!(&out[0], RawOut::Frame { key: false, data } if data == &[0, 0, 0, 1, 0x41, 2]));
     }
 
     #[test]

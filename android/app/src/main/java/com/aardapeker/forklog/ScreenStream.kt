@@ -124,7 +124,7 @@ class ScreenStream(
 
     companion object {
         private const val LONG_SIDE = 1280
-        private const val BITRATE = 4_000_000
+        private const val BITRATE = 3_000_000
         private const val FPS = 30
         private const val MAX_FRAME = 1_000_000 // under the protocol's 1 MiB frame limit
     }

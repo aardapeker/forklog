@@ -55,6 +55,7 @@ The first frame from the phone must be `{"t":"hello","v":1,"device":"…","app":
 - `Item`: `{"id","name","size","mime","type","date" (ms),"source","w"?,"h"?}`. `id` is an opaque string: the phone never takes a path.
 - `thumb` `size`: 64–512, default 256. `code` `none` = no thumbnail for this file (show an icon).
 - `install` updates Forklog itself: the phone streams it into an Android PackageInstaller session locked to its own package name (Android also checks the signing key), and fails with `needs_permission` until the user allows updates from the PC.
+- The phone's socket send buffer is kept small (256 KiB) so slow Wi-Fi drops frames instead of adding delay.
 - Screen chunks: `[flags: 1 = codec config, 2 = keyframe][presentation time µs, u64 BE][H.264 Annex-B]`, up to 1 MiB. Android asks the user every time (MediaProjection); apps that block capture are black. Error code `denied` when the user says no.
 - Uploads land in `Download/Forklog/`. The phone may rename to avoid clashes; `saved.name` is the final name.
 - Error codes: `bad_request`, `not_found`, `none`, `too_big`, `no_space`, `io`, `needs_permission`.
