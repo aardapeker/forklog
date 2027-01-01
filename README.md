@@ -185,3 +185,6 @@ gh secret set FORKLOG_KEY_ALIAS --body forklog
 gh secret set FORKLOG_KEYSTORE_PASSWORD     # asks for it
 ```
 Keep `forklog.keystore` out of the repo (`.gitignore` blocks it). Without these secrets, builds use a throwaway key, and each one has to be uninstalled before the next can be installed.
+
+## License
+[MIT](LICENSE): use it, change it, share it. No warranty.

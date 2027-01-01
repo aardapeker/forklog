@@ -2,6 +2,7 @@
 name = "forklog-desktop"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Forklog for Linux and Windows"
 
 [lib]

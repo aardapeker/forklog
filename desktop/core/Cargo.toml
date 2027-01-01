@@ -2,6 +2,7 @@
 name = "forklog-core"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "PC side of the Forklog protocol (no GUI, so it is tested without Tauri)"
 
 [dependencies]
