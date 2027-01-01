@@ -85,10 +85,12 @@ fn codec_of(sps: &[u8]) -> String {
     format!("avc1.{:02X}{:02X}{:02X}", sps[1], sps[2], sps[3])
 }
 
-/// Frames for WebCodecs, which decodes Annex-B as it arrives (no MP4, no buffering):
-/// a Config before the first keyframe, and every keyframe carries the SPS and PPS.
+/// Frames for WebCodecs, decoded as they arrive (no MP4, no buffering), in AVCC form:
+/// a Config with the avcC `description` before the first keyframe (again whenever SPS/PPS change),
+/// then length-prefixed NAL units. AVCC + description is what every engine accepts; Annex-B made
+/// WebKitGTK's decoder fail.
 pub enum RawOut {
-    Config { codec: String },
+    Config { codec: String, description: Vec<u8> },
     Frame { key: bool, data: Vec<u8> },
 }
 
@@ -117,7 +119,7 @@ impl Annexb {
                 7 | 8 | 9 | 6 => {}
                 t => {
                     idr |= t == 5;
-                    frame.extend([0, 0, 0, 1]);
+                    frame.extend((nal.len() as u32).to_be_bytes());
                     frame.extend_from_slice(nal);
                 }
             }
@@ -131,11 +133,10 @@ impl Annexb {
             if !key || sps.len() < 4 {
                 return out;
             }
-            out.push(RawOut::Config { codec: codec_of(sps) });
+            out.push(RawOut::Config { codec: codec_of(sps), description: avcc(sps, pps) });
             self.configured = true;
         }
-        let data = if key { [&[0, 0, 0, 1][..], sps, &[0, 0, 0, 1], pps, &frame].concat() } else { frame };
-        out.push(RawOut::Frame { key, data });
+        out.push(RawOut::Frame { key, data: frame });
         out
     }
 }
@@ -190,6 +191,17 @@ fn matrix() -> Vec<u8> {
     MATRIX.iter().flat_map(|m| m.to_be_bytes()).collect()
 }
 
+/// The AVCDecoderConfigurationRecord: profile, level, 4-byte lengths, one SPS, one PPS.
+fn avcc(sps: &[u8], pps: &[u8]) -> Vec<u8> {
+    let mut v = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1];
+    v.extend((sps.len() as u16).to_be_bytes());
+    v.extend(sps);
+    v.push(1);
+    v.extend((pps.len() as u16).to_be_bytes());
+    v.extend(pps);
+    v
+}
+
 fn init_segment(w: u16, h: u16, sps: &[u8], pps: &[u8]) -> Vec<u8> {
     let ftyp = bx(b"ftyp", &cat(&[b"isom", &0x200u32.to_be_bytes(), b"isom", b"iso6", b"avc1", b"mp41"]));
 
@@ -230,12 +242,6 @@ fn init_segment(w: u16, h: u16, sps: &[u8], pps: &[u8]) -> Vec<u8> {
     let mdhd = full(b"mdhd", 0, 0, &cat(&[&[0u8; 8], &TIMESCALE.to_be_bytes(), &0u32.to_be_bytes(), &0x55c4u16.to_be_bytes(), &[0u8; 2]]));
     let hdlr = full(b"hdlr", 0, 0, &cat(&[&[0u8; 4], b"vide", &[0u8; 12], b"Forklog screen\0"]));
 
-    let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1];
-    avcc.extend((sps.len() as u16).to_be_bytes());
-    avcc.extend(sps);
-    avcc.push(1);
-    avcc.extend((pps.len() as u16).to_be_bytes());
-    avcc.extend(pps);
     let avc1 = bx(
         b"avc1",
         &cat(&[
@@ -251,7 +257,7 @@ fn init_segment(w: u16, h: u16, sps: &[u8], pps: &[u8]) -> Vec<u8> {
             &[0u8; 32],          // compressor name
             &0x0018u16.to_be_bytes(),
             &0xffffu16.to_be_bytes(),
-            &bx(b"avcC", &avcc),
+            &bx(b"avcC", &avcc(sps, pps)),
         ]),
     );
     let stsd = full(b"stsd", 0, 0, &cat(&[&1u32.to_be_bytes(), &avc1]));
@@ -303,10 +309,11 @@ mod tests {
         assert!(a.push(&[0, 0, 1, 0x41, 1], false).is_empty());
         assert!(a.push(&[0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 1, 0x68, 1], false).is_empty());
         let out = a.push(&[0, 0, 1, 0x65, 7], true);
-        assert!(matches!(&out[0], RawOut::Config { codec } if codec == "avc1.42C01E"));
-        assert!(matches!(&out[1], RawOut::Frame { key: true, data } if data == &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 7]));
+        assert!(matches!(&out[0], RawOut::Config { codec, description } if codec == "avc1.42C01E"
+            && description == &[1, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0, 4, 0x67, 0x42, 0xc0, 0x1e, 1, 0, 2, 0x68, 1]));
+        assert!(matches!(&out[1], RawOut::Frame { key: true, data } if data == &[0, 0, 0, 2, 0x65, 7]));
         let out = a.push(&[0, 0, 1, 0x41, 2], false);
-        assert!(matches!(&out[0], RawOut::Frame { key: false, data } if data == &[0, 0, 0, 1, 0x41, 2]));
+        assert!(matches!(&out[0], RawOut::Frame { key: false, data } if data == &[0, 0, 0, 2, 0x41, 2]));
     }
 
     #[test]

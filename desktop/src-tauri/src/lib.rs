@@ -77,7 +77,7 @@ async fn update_phone(core: State<'_, CoreState>, path: String) -> Result<(), St
 
 /// The phone screen as binary messages: [kind][body]. 1 = MSE init (codec, width, height as JSON line + MP4 bytes),
 /// 2 = MP4 segment, 3 = ended (UTF-8 reason), 4 = waiting for the OK on the phone,
-/// 5 = WebCodecs config (JSON), 6 = frame ([key u8][pts µs u64 BE][Annex-B]).
+/// 5 = WebCodecs config (JSON line + avcC description), 6 = frame ([key u8][pts µs u64 BE][AVCC NAL units]).
 #[tauri::command]
 async fn screen_start(core: State<'_, CoreState>, webcodecs: bool, on_data: Channel<InvokeResponseBody>) -> Result<(), String> {
     core.inner()
@@ -90,9 +90,9 @@ async fn screen_start(core: State<'_, CoreState>, webcodecs: bool, on_data: Chan
                 }
                 ScreenEvent::Segment(s) => [&[2u8][..], &s[..]].concat(),
                 ScreenEvent::Ended(reason) => [&[3u8][..], reason.as_bytes()].concat(),
-                ScreenEvent::Config { codec, width, height } => {
+                ScreenEvent::Config { codec, width, height, description } => {
                     let head = serde_json::json!({ "codec": codec, "width": width, "height": height }).to_string();
-                    [&[5u8][..], head.as_bytes()].concat()
+                    [&[5u8][..], head.as_bytes(), &b"\n"[..], &description[..]].concat()
                 }
                 ScreenEvent::Frame { key, pts, data } => [&[6u8, key as u8][..], &pts.to_be_bytes()[..], &data[..]].concat(),
             };

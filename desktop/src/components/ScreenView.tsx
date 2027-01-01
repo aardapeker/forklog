@@ -51,11 +51,18 @@ export function ScreenView({ device }: { device: string }) {
     let decoder: VideoDecoder | null = null;
     let waitingForKey = true;
     const ctx = c.getContext('2d');
-    const startDecoder = async (codec: string, width: number, height: number) => {
+    const fallBack = () => {
+      // this PC's WebCodecs can't handle the phone's video: switch to MSE for good
+      if (!alive || forceMse.current) return;
+      forceMse.current = true;
+      invoke('screen_stop');
+      setRun((n) => n + 1);
+    };
+    const startDecoder = async (codec: string, description: Uint8Array, width: number, height: number) => {
       // hardware first; Chromium calls "prefer-hardware" unsupported when there's no GPU decoder, so then software
       let config: VideoDecoderConfig | null = null;
       for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
-        const c: VideoDecoderConfig = { codec, optimizeForLatency: true, hardwareAcceleration };
+        const c: VideoDecoderConfig = { codec, description, optimizeForLatency: true, hardwareAcceleration };
         const ok = await VideoDecoder.isConfigSupported(c).catch(() => ({ supported: false }));
         if (ok.supported) {
           config = c;
@@ -63,23 +70,21 @@ export function ScreenView({ device }: { device: string }) {
         }
       }
       if (!alive) return;
-      if (!config) {
-        forceMse.current = true; // try again the other way
-        invoke('screen_stop');
-        setRun((n) => n + 1);
-        return;
-      }
+      if (!config) return fallBack();
       c.width = width;
       c.height = height;
-      decoder = new VideoDecoder({
+      if (decoder && decoder.state !== 'closed') decoder.close(); // new parameters: a new decoder
+      decoder = null;
+      const d = new VideoDecoder({
         output: (frame) => {
           ctx?.drawImage(frame, 0, 0, c.width, c.height);
           frame.close();
           frames++;
         },
-        error: (e) => ended(`The video decoder stopped: ${e.message}`),
+        error: () => fallBack(),
       });
-      decoder.configure(config);
+      d.configure(config);
+      decoder = d;
       waitingForKey = true;
     };
     const decode = (key: boolean, pts: number, data: Uint8Array) => {
@@ -174,11 +179,12 @@ export function ScreenView({ device }: { device: string }) {
           setState('asking');
           break;
         case 5: {
-          const head = JSON.parse(text.decode(body)) as { codec: string; width: number; height: number };
+          const nl = body.indexOf(10);
+          const head = JSON.parse(text.decode(body.subarray(0, nl))) as { codec: string; width: number; height: number };
           setAspect(head.width / head.height);
           setState('live');
           setMessage(null);
-          startDecoder(head.codec, head.width, head.height);
+          startDecoder(head.codec, body.slice(nl + 1), head.width, head.height);
           break;
         }
         case 6:

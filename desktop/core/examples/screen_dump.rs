@@ -31,7 +31,10 @@ fn main() {
         if raw {
             for o in r.push(u, false) {
                 put(match o {
-                    RawOut::Config { codec } => [&[5u8][..], format!(r#"{{"codec":"{codec}","width":{w},"height":{h}}}"#).as_bytes()].concat(),
+                    RawOut::Config { codec, description } => {
+                        let head = format!(r#"{{"codec":"{codec}","width":{w},"height":{h}}}"#);
+                        [&[5u8][..], head.as_bytes(), &b"\n"[..], &description[..]].concat()
+                    }
                     RawOut::Frame { key, data } => [&[6u8, key as u8][..], &pts.to_be_bytes()[..], &data[..]].concat(),
                 });
             }

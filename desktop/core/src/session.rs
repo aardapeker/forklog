@@ -75,7 +75,7 @@ pub enum ScreenEvent {
     Init { codec: String, width: u16, height: u16, data: Vec<u8> },
     Segment(Vec<u8>),
     /// WebCodecs mode instead of Init/Segment: a Config, then Annex-B frames.
-    Config { codec: String, width: u16, height: u16 },
+    Config { codec: String, width: u16, height: u16, description: Vec<u8> },
     Frame { key: bool, pts: u64, data: Vec<u8> },
     Ended(String),
 }
@@ -407,7 +407,7 @@ impl Core {
                         if let Some((a, w, h)) = frames.as_mut() {
                             for o in a.push(&d[9..], d[0] & 2 != 0) {
                                 sink(match o {
-                                    RawOut::Config { codec } => ScreenEvent::Config { codec, width: *w, height: *h },
+                                    RawOut::Config { codec, description } => ScreenEvent::Config { codec, width: *w, height: *h, description },
                                     RawOut::Frame { key, data } => ScreenEvent::Frame { key, pts, data },
                                 });
                             }
