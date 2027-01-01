@@ -542,17 +542,23 @@ code {
 [hidden] {
   display: none !important;
 }
+.main.screen-main {
+  padding: 0 24px;
+  overflow: hidden;
+}
+/* a column: the phone takes whatever height is left, the buttons and text sit under it */
 .screen {
   height: 100%;
-  display: grid;
-  grid-template-rows: 1fr auto;
-  justify-items: center;
-  padding: 20px 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0 14px;
 }
 .screen-stage {
   position: relative;
-  height: 100%;
-  max-height: calc(100vh - 90px);
+  flex: 1 1 auto;
+  min-height: 0;
   max-width: 100%;
   border-radius: 22px;
   overflow: hidden;
@@ -589,10 +595,16 @@ code {
 .screen-foot {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
 }
-.screen-foot .hint {
+.screen-hint {
+  flex: none;
   margin: 0;
+  max-width: min(100%, 560px);
+  text-align: center;
 }
 .screen-stage.live {
   cursor: pointer;
@@ -608,17 +620,38 @@ code {
   pointer-events: none;
   resize: none;
 }
-.screen-foot {
-  flex-wrap: wrap;
-  justify-content: center;
-  padding: 0 16px;
-}
 .phone-keys {
   display: flex;
-  gap: 4px;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--panel-edge);
+}
+.nav-key {
+  width: 44px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.nav-key svg {
+  width: 20px;
+  height: 20px;
+}
+.nav-key:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.nav-key:active {
+  background: rgba(255, 255, 255, 0.16);
 }
 .screen-problem {
-  margin: 8px 0 0;
+  flex: none;
+  margin: 0;
   max-width: 520px;
   text-align: center;
 }

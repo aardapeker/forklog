@@ -13,6 +13,47 @@ type Mode = 'WebCodecs' | 'MSE';
 const CODEC_HELP =
   "This PC can't play the phone's H.264 video yet. On Fedora: sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free, then restart Forklog.";
 
+/** Android's own navigation buttons, in the phone's order, plus the notification shade. */
+const NAV = [
+  {
+    k: 'recents',
+    label: 'Recents',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    k: 'home',
+    label: 'Home',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" strokeWidth="2.4" />
+        <circle cx="12" cy="12" r="3.2" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    k: 'back',
+    label: 'Back (right-click or Esc)',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M17 5.5v13L6.5 12z" fill="currentColor" strokeLinejoin="round" stroke="currentColor" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+  {
+    k: 'notifications',
+    label: 'Notifications',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+] as const;
+
 /** WebCodecs draws each frame as it arrives; MSE (a video element) buffers, so it's only the fallback. */
 async function pickMode(): Promise<Mode> {
   if (!window.isSecureContext || !('VideoDecoder' in window)) return 'MSE';
@@ -366,35 +407,28 @@ export function ScreenView({ device }: { device: string }) {
           </div>
         )}
       </div>
-      {problem && live && <p className="notice screen-problem">{problem}</p>}
       <div className="screen-foot">
         {live && (
-          <div className="phone-keys">
-            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'back' })} title="Back (right-click or Esc)">
-              Back
-            </button>
-            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'home' })}>
-              Home
-            </button>
-            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'recents' })}>
-              Recents
-            </button>
-            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'notifications' })}>
-              Notifications
-            </button>
+          <div className="phone-keys" role="toolbar" aria-label="Phone buttons">
+            {NAV.map(({ k, label, icon }) => (
+              <button key={k} className="nav-key" onClick={() => send({ a: 'key', k })} title={label} aria-label={label}>
+                {icon}
+              </button>
+            ))}
           </div>
         )}
-        <p className="hint">
-          {live
-            ? `${mode} · ${fps} fps · click, drag, scroll or type. Apps that block capture (banking, passwords, paid video) show black.`
-            : 'Your phone shows a recording icon while its screen is shared.'}
-        </p>
         {(live || state === 'asking') && (
           <button className="btn ghost danger" onClick={() => invoke('screen_stop')}>
             Stop sharing
           </button>
         )}
       </div>
+      {problem && live && <p className="notice screen-problem">{problem}</p>}
+      <p className="hint screen-hint">
+        {live
+          ? `${mode} · ${fps} fps · click, drag, scroll or type. Apps that block capture (banking, passwords, paid video) show black.`
+          : 'Your phone shows a recording icon while its screen is shared.'}
+      </p>
     </div>
   );
 }

@@ -107,7 +107,7 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
           <span className="wordmark small">Forklog</span>
           <span className="device">
             <i className="dot" /> {device}
-            {app !== '?' && ` · Forklog ${app}`}
+            {app !== "?" && ` · phone app ${app}`}
           </span>
         </div>
         <div className="views" role="tablist">
@@ -144,7 +144,7 @@ export function Browser({ device, app, uploaded, onDisconnect }: Props) {
       </aside>
 
       {view === 'screen' && (
-        <section className="main">
+        <section className="main screen-main">
           <ScreenView device={device} />
         </section>
       )}
