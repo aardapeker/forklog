@@ -102,6 +102,11 @@ async fn screen_start(core: State<'_, CoreState>, webcodecs: bool, on_data: Chan
 }
 
 #[tauri::command]
+async fn input(core: State<'_, CoreState>, input: Value) -> Result<(), String> {
+    core.input(input).await
+}
+
+#[tauri::command]
 async fn screen_stop(core: State<'_, CoreState>) -> Result<(), String> {
     core.screen_stop().await;
     Ok(())
@@ -147,6 +152,7 @@ pub fn run() {
             phone_app,
             screen_start,
             screen_stop,
+            input,
             downloads_dir,
             open_downloads
         ])

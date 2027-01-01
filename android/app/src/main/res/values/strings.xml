@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_name">Forklog control</string>
+    <string name="control_description">Lets your PC tap, scroll, press Back and Home, and type on this phone through the Forklog PC app. It only works while you share your screen with your own PC, reads nothing on the screen, and logs nothing. Turn it off here at any time.</string>
+</resources>

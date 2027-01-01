@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var filesCard: View
     private lateinit var notifyCard: View
     private lateinit var updatesCard: View
+    private lateinit var controlCard: View
     private var unobserve: (() -> Unit)? = null
 
     private val scanner = registerForActivityResult(ScanContract()) { result ->
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
         filesCard.visibility = if (Environment.isExternalStorageManager()) View.GONE else View.VISIBLE
         notifyCard.visibility = if (needsNotifyPermission()) View.VISIBLE else View.GONE
         updatesCard.visibility = if (packageManager.canRequestPackageInstalls()) View.GONE else View.VISIBLE
+        controlCard.visibility = if (ForklogControl.enabled) View.GONE else View.VISIBLE
     }
 
     // ---- views
@@ -193,6 +195,21 @@ class MainActivity : ComponentActivity() {
             }
         }
         column += updatesCard
+
+        controlCard = card {
+            it += text("Allow control from the PC", 16f, Color.WHITE, bold = true)
+            it += text(
+                "Lets your PC tap, scroll, press Back and Home, and type on this phone, but only while you share your screen with it. " +
+                    "Turn on \"Forklog control\" in Accessibility. If Android says it's a restricted setting, open App info, " +
+                    "tap ⋮ at the top and choose \"Allow restricted settings\" first.",
+                14f, MUTED,
+            ).spaced(top = 6, bottom = 12)
+            val row = LinearLayout(context)
+            row.addView(pill("Accessibility") { tryStart(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            row.addView(pill("App info") { tryStart(appDetails()) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            it += row
+        }
+        column += controlCard
 
         if (Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")) {
             column += card {

@@ -437,6 +437,13 @@ impl Core {
         Ok(())
     }
 
+    /// A tap, swipe, scroll, system button or text for the phone (phase 3). `input` is the message without "t"/"id",
+    /// e.g. {"a":"tap","x":0.5,"y":0.3}; coordinates are 0..1 of the video.
+    pub async fn input(&self, mut input: Value) -> Result<()> {
+        input["t"] = json!("input");
+        self.ask(input).await.map(|_| ())
+    }
+
     pub async fn screen_stop(&self) {
         let id = self.state.lock().unwrap().screen.take();
         if let Some(id) = id {

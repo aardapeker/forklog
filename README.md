@@ -11,8 +11,8 @@ Use your Android phone from your PC over your own Wi-Fi. No accounts, no cloud.
 
 ## Phases
 1. **Files**: recent photos, videos, audio and documents from every app's shared folders, with thumbnails, filters by app and type, downloads, and uploads into `Download/Forklog/`.
-2. **Screen** (now): the live phone screen on the PC (MediaProjection + hardware H.264, played with MSE). Apps that block capture stay black.
-3. **Control**: tap, scroll, Back, Home and typing (Turkish letters too) through an Accessibility Service you turn on yourself.
+2. **Screen**: the live phone screen on the PC (MediaProjection + hardware H.264, played with MSE). Apps that block capture stay black.
+3. **Control** (now): tap, scroll, Back, Home and typing (Turkish letters too) through an Accessibility Service you turn on yourself.
 
 ## Security
 - Off until you scan a code; stops after 15 idle minutes, when Wi-Fi drops or changes, when the PC goes away, or from the notification's Stop button. It never restarts by itself.
@@ -39,6 +39,8 @@ Download it from Releases: `Forklog-…-x86_64.AppImage` (any Linux: `chmod +x` 
 - drop files anywhere on the window to send them to `Download/Forklog` on the phone.
 
 **Seeing the phone screen:** in the PC app, open **Screen**. The phone shows a notification: tap it, then **Start** in Android's dialog (Android asks every time). The screen streams live at up to 1280 px, 30 fps, from the phone's hardware H.264 encoder through the same encrypted channel. The PC decodes each frame as it arrives with WebCodecs (or, where that's missing, plays it with Media Source Extensions, which lags more); the label under the screen says which. Apps that block capture (banking, passwords, paid video) are black, and Forklog doesn't try to get around that. Fedora needs an H.264 decoder for WebKitGTK: `sudo dnf install gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free` (the app says so if it's missing).
+
+**Controlling the phone:** on the phone, turn on **Forklog control** in Settings → Accessibility (Android 13+ may call it a restricted setting for apps installed from a file: App info → ⋮ → *Allow restricted settings* first; the phone app links both). Then, while the screen is shared: click = tap, hold = long press, drag = swipe, mouse wheel = scroll, right-click or Esc = Back, plus Back/Home/Recents/Notifications buttons. Click a text field on the phone and type on the PC keyboard: Forklog sets the field's text directly (Unicode), so Turkish letters, emoji and paste work; a few fields (some web pages, games, banking apps) refuse it. Control only works while the screen is shared, so you always see what it does, and the service reads nothing on the screen.
 
 **Updating the phone app from the PC:** on the phone, tap **Allow updates from the PC** once. Then in the PC app, **Update phone app…** → pick the new `Forklog-….apk`; the phone asks *Install?* and replaces itself (the connection drops, scan again). It only accepts Forklog signed with the same key, so the PC can't install anything else.
 

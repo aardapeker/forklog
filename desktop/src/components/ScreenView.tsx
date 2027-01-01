@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 
 type State = 'starting' | 'asking' | 'live' | 'ended';
+type Input =
+  | { a: 'tap' | 'long'; x: number; y: number }
+  | { a: 'swipe'; x: number; y: number; x2: number; y2: number; ms: number }
+  | { a: 'scroll'; x: number; y: number; dy: number }
+  | { a: 'key'; k: 'back' | 'home' | 'recents' | 'notifications' | 'enter' | 'backspace' }
+  | { a: 'text'; s: string };
 type Mode = 'WebCodecs' | 'MSE';
 
 const CODEC_HELP =
@@ -32,6 +38,81 @@ export function ScreenView({ device }: { device: string }) {
   const [fps, setFps] = useState(0);
   const [run, setRun] = useState(0); // bump to start again
   const forceMse = useRef(false); // set when WebCodecs turns out not to handle the phone's codec
+  const stage = useRef<HTMLDivElement>(null);
+  const typing = useRef<HTMLTextAreaElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  // ---- control (phase 3): one queue, so taps and fast typing reach the phone in order; text is merged while waiting
+  const ops = useRef<Input[]>([]);
+  const sending = useRef(false);
+  const problemTimer = useRef<number | undefined>(undefined);
+  const drain = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    while (ops.current.length) {
+      const op = ops.current.shift()!;
+      try {
+        await invoke('input', { input: op });
+      } catch (e) {
+        setProblem(String(e));
+        clearTimeout(problemTimer.current);
+        problemTimer.current = window.setTimeout(() => setProblem(null), 6000);
+      }
+    }
+    sending.current = false;
+  };
+  const send = (op: Input) => {
+    const last = ops.current[ops.current.length - 1];
+    if (op.a === 'text' && last?.a === 'text') last.s += op.s;
+    else ops.current.push(op);
+    drain();
+  };
+
+  /** 0..1 of the video (the stage has the video's shape, so its box is the picture). */
+  const at = (e: { clientX: number; clientY: number }) => {
+    const r = stage.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  };
+  const down = useRef<{ x: number; y: number; px: number; py: number; t: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (state !== 'live' || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    down.current = { ...at(e), px: e.clientX, py: e.clientY, t: performance.now() };
+    typing.current?.focus({ preventScroll: true });
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const d = down.current;
+    down.current = null;
+    if (!d || state !== 'live') return;
+    const ms = performance.now() - d.t;
+    const moved = Math.hypot(e.clientX - d.px, e.clientY - d.py);
+    if (moved < 8) send({ a: ms > 500 ? 'long' : 'tap', x: d.x, y: d.y });
+    else {
+      const to = at(e);
+      send({ a: 'swipe', x: d.x, y: d.y, x2: to.x, y2: to.y, ms: Math.round(Math.min(Math.max(ms, 80), 1500)) });
+    }
+  };
+  const lastWheel = useRef(0);
+  const onWheel = (e: React.WheelEvent) => {
+    if (state !== 'live' || e.deltaY === 0) return;
+    const now = performance.now();
+    if (now - lastWheel.current < 180) return; // one swipe per wheel burst step
+    lastWheel.current = now;
+    send({ a: 'scroll', ...at(e), dy: Math.sign(e.deltaY) });
+  };
+  const onTypingInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
+    if ((e.nativeEvent as InputEvent).isComposing) return; // wait for the finished letter (dead keys, compose)
+    const t = e.currentTarget;
+    if (t.value) send({ a: 'text', s: t.value });
+    t.value = '';
+  };
+  const onTypingKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const key = ({ Backspace: 'backspace', Enter: 'enter', Escape: 'back' } as const)[e.key as 'Backspace' | 'Enter' | 'Escape'];
+    if (!key || (key === 'backspace' && e.currentTarget.value)) return;
+    e.preventDefault();
+    send({ a: 'key', k: key });
+  };
 
   useEffect(() => {
     const v = video.current!;
@@ -236,7 +317,33 @@ export function ScreenView({ device }: { device: string }) {
   const live = state === 'live';
   return (
     <div className="screen">
-      <div className="screen-stage" style={{ aspectRatio: `${aspect}` }}>
+      <div
+        ref={stage}
+        className={live ? 'screen-stage live' : 'screen-stage'}
+        style={{ aspectRatio: `${aspect}` }}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        onWheel={onWheel}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (live) send({ a: 'key', k: 'back' });
+        }}
+      >
+        <textarea
+          ref={typing}
+          className="typing"
+          aria-label="Type on the phone"
+          autoCapitalize="off"
+          autoComplete="off"
+          spellCheck={false}
+          onInput={onTypingInput}
+          onKeyDown={onTypingKey}
+          onCompositionEnd={(e) => {
+            const t = e.currentTarget;
+            if (t.value) send({ a: 'text', s: t.value });
+            t.value = '';
+          }}
+        />
         <canvas ref={canvas} className={live && mode === 'WebCodecs' ? 'on' : ''} />
         <video ref={video} muted autoPlay playsInline className={live && mode === 'MSE' ? 'on' : ''} />
         {!live && (
@@ -259,10 +366,27 @@ export function ScreenView({ device }: { device: string }) {
           </div>
         )}
       </div>
+      {problem && live && <p className="notice screen-problem">{problem}</p>}
       <div className="screen-foot">
+        {live && (
+          <div className="phone-keys">
+            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'back' })} title="Back (right-click or Esc)">
+              Back
+            </button>
+            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'home' })}>
+              Home
+            </button>
+            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'recents' })}>
+              Recents
+            </button>
+            <button className="btn ghost" onClick={() => send({ a: 'key', k: 'notifications' })}>
+              Notifications
+            </button>
+          </div>
+        )}
         <p className="hint">
           {live
-            ? `${mode} · ${fps} fps. Apps that block screen capture (banking, passwords, paid video) show black.`
+            ? `${mode} · ${fps} fps · click, drag, scroll or type. Apps that block capture (banking, passwords, paid video) show black.`
             : 'Your phone shows a recording icon while its screen is shared.'}
         </p>
         {(live || state === 'asking') && (

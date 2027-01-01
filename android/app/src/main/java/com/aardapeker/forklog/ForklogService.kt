@@ -223,6 +223,10 @@ class ForklogService : Service() {
                 }
                 // an update of Forklog itself; Android asks before installing and checks the signing key
                 "install" -> guarded(ch, id) { installer.begin(id, msg.optLong("size", -1)); installing += id }
+                "input" -> guarded(ch, id) {
+                    control(msg)
+                    ch.sendJson(JSONObject().put("t", "ok").put("id", id).toString())
+                }
                 "screen" -> if (msg.optBoolean("on")) askScreen(ch, id) else if (id == screenRequest) stopScreen("Stopped from the PC")
                 "cancel" -> {
                     cancelled += id
@@ -373,6 +377,50 @@ class ForklogService : Service() {
                     startForeground(NOTIFICATION_ID, notification("Connected to ${pairing.pcName}"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
                 } catch (_: Exception) {}
             }
+        }
+
+        // ---- control (phase 3)
+
+        /** A tap, swipe, scroll, system button or text from the PC. Only while the screen is shared, so it's always visible. */
+        private fun control(msg: JSONObject) {
+            val s = screen ?: throw ForklogError("no_screen", "Share the screen first, then control it")
+            val c = ForklogControl.get()
+            when (msg.optString("a")) {
+                "tap" -> point(c, s, msg, "x", "y")?.let { (x, y) -> c.tap(x, y) }
+                "long" -> point(c, s, msg, "x", "y")?.let { (x, y) -> c.tap(x, y, 650) }
+                "swipe" -> {
+                    val a = point(c, s, msg, "x", "y") ?: return
+                    val b = point(c, s, msg, "x2", "y2") ?: return
+                    c.swipe(a.first, a.second, b.first, b.second, msg.optLong("ms", 300))
+                }
+                "scroll" -> {
+                    val (x, y) = point(c, s, msg, "x", "y") ?: return
+                    val h = c.screenSize().second.toFloat()
+                    // wheel down (dy > 0) shows what's further down: the finger moves up
+                    val to = (y - Integer.signum(msg.optInt("dy")) * h * 0.22f).coerceIn(1f, h - 1f)
+                    c.swipe(x, y, x, to, 220)
+                }
+                "key" -> c.key(msg.optString("k"))
+                "text" -> c.type(msg.optString("s").take(4000))
+                else -> throw ForklogError("bad_request", "Unknown input")
+            }
+        }
+
+        /**
+         * A point given as 0..1 of the video → real screen pixels. The video keeps its size when the phone rotates,
+         * so the picture is letterboxed inside it; this undoes that. Null for points on the black bars.
+         */
+        private fun point(c: ForklogControl, s: ScreenStream, msg: JSONObject, kx: String, ky: String): Pair<Float, Float>? {
+            val (dw, dh) = c.screenSize()
+            val sw = s.width.toFloat()
+            val sh = s.height.toFloat()
+            val scale = minOf(sw / dw, sh / dh)
+            val ox = (sw - dw * scale) / 2
+            val oy = (sh - dh * scale) / 2
+            val x = (msg.optDouble(kx, -1.0).toFloat() * sw - ox) / scale
+            val y = (msg.optDouble(ky, -1.0).toFloat() * sh - oy) / scale
+            if (x < 0 || y < 0 || x > dw || y > dh) return null
+            return x to y
         }
 
         /** Off the calling thread (which may be the main thread), ignoring a session that's already closing. */

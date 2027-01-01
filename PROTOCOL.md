@@ -44,6 +44,7 @@ The first frame from the phone must be `{"t":"hello","v":1,"device":"…","app":
 | `{"t":"install","id","size"}`, then chunks with that id, then `{"t":"end","id"}` | `{"t":"installing","id"}` (Android then asks the user) |
 | `{"t":"screen","id","on":true}` | `{"t":"screen","id","state":"asking"}`, after the user's OK `{"t":"screen","id","state":"on","w","h"}`, then one chunk per encoder buffer, until `{"t":"done","id","reason"}` |
 | `{"t":"screen","id","on":false}` or `cancel` | (sharing stops) |
+| `{"t":"input","id","a",…}` | `{"t":"ok","id"}` |
 | `{"t":"cancel","id"}` | (nothing; the request stops) |
 | `{"t":"pong"}` | `{"t":"ping"}` every 30 s |
 | | `{"t":"error","id","code","msg"}` for any failed request |
@@ -57,8 +58,9 @@ The first frame from the phone must be `{"t":"hello","v":1,"device":"…","app":
 - `install` updates Forklog itself: the phone streams it into an Android PackageInstaller session locked to its own package name (Android also checks the signing key), and fails with `needs_permission` until the user allows updates from the PC.
 - The phone's socket send buffer is kept small (256 KiB) so slow Wi-Fi drops frames instead of adding delay.
 - Screen chunks: `[flags: 1 = codec config, 2 = keyframe][presentation time µs, u64 BE][H.264 Annex-B]`, up to 1 MiB. Android asks the user every time (MediaProjection); apps that block capture are black. Error code `denied` when the user says no.
+- `input` (phase 3), only while the screen is shared: `a` is `tap`/`long` (`x`,`y`), `swipe` (`x`,`y`,`x2`,`y2`,`ms`), `scroll` (`x`,`y`,`dy` ±1), `key` (`k`: `back`, `home`, `recents`, `notifications`, `enter`, `backspace`) or `text` (`s`). Points are 0..1 of the video; the phone undoes the letterbox when it's rotated. Typing sets the focused field's text (Unicode), it doesn't fake key presses. Error codes `no_screen`, `needs_accessibility` (the user must turn on Forklog control), `no_field`.
 - Uploads land in `Download/Forklog/`. The phone may rename to avoid clashes; `saved.name` is the final name.
-- Error codes: `bad_request`, `not_found`, `none`, `too_big`, `no_space`, `io`, `needs_permission`.
+- Error codes: `bad_request`, `not_found`, `none`, `too_big`, `no_space`, `io`, `needs_permission`, `denied`, `no_screen`, `needs_accessibility`, `no_field`.
 
 ## Phone-side rules
 - Only folders under `DCIM/`, `Pictures/`, `Movies/`, `Download/`, `Documents/`, `Android/media/` are exposed; folders whose name starts with `.` or is `Private` are skipped.

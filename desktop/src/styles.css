@@ -594,3 +594,31 @@ code {
 .screen-foot .hint {
   margin: 0;
 }
+.screen-stage.live {
+  cursor: pointer;
+  touch-action: none;
+}
+.typing {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  resize: none;
+}
+.screen-foot {
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 0 16px;
+}
+.phone-keys {
+  display: flex;
+  gap: 4px;
+}
+.screen-problem {
+  margin: 8px 0 0;
+  max-width: 520px;
+  text-align: center;
+}
